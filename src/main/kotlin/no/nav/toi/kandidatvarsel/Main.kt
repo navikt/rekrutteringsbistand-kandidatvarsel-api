@@ -49,7 +49,6 @@ fun main() {
         startOppApplikasjon(
             kafkaRapid = kafkaRapid,
             dataSource = dataSource,
-            delCvLytterAktivert = skalRegistrereDelCvLytter(getenv("NAIS_CLUSTER_NAME"))
         )
     } catch (e: Exception) {
         secureLog.error("Uhåndtert exception, stanser applikasjonen", e)
@@ -61,7 +60,6 @@ fun main() {
 fun startOppApplikasjon(
     kafkaRapid: KafkaRapid,
     dataSource: HikariDataSource,
-    delCvLytterAktivert: Boolean
 ) {
     val migreringsResultat = AtomicReference<MigrateResult>()
     val avsluttSignal = AtomicBoolean(false)
@@ -93,7 +91,7 @@ fun startOppApplikasjon(
         isRapidRunning = kafkaRapid::isRunning
     )
 
-    registrerRapidsLyttere(kafkaRapid, dataSource, delCvLytterAktivert)
+    registrerRapidsLyttere(kafkaRapid, dataSource)
     
     val kafkaRapidThread = backgroundThread(navn = "kafka-rapid", timeoutvarighet = 30.seconds, avsluttSignal = avsluttSignal) {
         kafkaRapid.start()
@@ -130,22 +128,17 @@ private fun opprettAzureTokenClient() = AzureTokenClient(
 private fun registrerRapidsLyttere(
     rapidsConnection: RapidsConnection,
     dataSource: HikariDataSource,
-    delCvLytterAktivert: Boolean
 ) {
     try {
         KandidatInvitertLytter(rapidsConnection, dataSource, "rekrutteringstreffinvitasjon", KandidatInvitertTreff)
         KandidatInvitertTreffEndretLytter(rapidsConnection, dataSource, "rekrutteringstreffoppdatering", KandidatInvitertTreffEndret)
         KandidatTreffAvlystLytter(rapidsConnection, dataSource, "rekrutteringstreffSvarOgStatus", KandidatInvitertTreffAvlyst)
 
-        if (delCvLytterAktivert) {
-            KandidatDelCvLytter(rapidsConnection, dataSource)
-            KandidatCvDeltMedArbeidsgiverBehovLytter(rapidsConnection)
-            KandidatCvDeltMedArbeidsgiverLytter(rapidsConnection, dataSource)
-            KandidatLukketKandidatlisteBehovLytter(rapidsConnection)
-            KandidatLukketKandidatlisteLytter(rapidsConnection, dataSource)
-        } else {
-            log.info("DelCv-lyttere er deaktivert i dette miljøet")
-        }
+        KandidatDelCvLytter(rapidsConnection, dataSource)
+        KandidatCvDeltMedArbeidsgiverBehovLytter(rapidsConnection)
+        KandidatCvDeltMedArbeidsgiverLytter(rapidsConnection, dataSource)
+        KandidatLukketKandidatlisteBehovLytter(rapidsConnection)
+        KandidatLukketKandidatlisteLytter(rapidsConnection, dataSource)
 
         KandidatInvitertLytter(rapidsConnection, dataSource, "workopinvitasjon", KandidatInvitertWorkOp)
         KandidatInvitertTreffEndretLytter(rapidsConnection, dataSource, "workopoppdatering", KandidatInvitertWorkOpEndret)
@@ -156,10 +149,6 @@ private fun registrerRapidsLyttere(
         throw e
     }
 }
-
-internal fun skalRegistrereDelCvLytter(clusterNavn: String?): Boolean =
-    clusterNavn.isNullOrBlank() || clusterNavn == "local" || clusterNavn == "lokalt" || clusterNavn == "dev-gcp"
-
 private fun registrerShutdownHook(
     avsluttSignal: AtomicBoolean,
     rapidsConnection: RapidsConnection,
