@@ -557,7 +557,6 @@ class KandidatCvDeltMedArbeidsgiverLytterTest {
         "stillingsId" to stillingsId,
         "utførtAvNavIdent" to navIdent,
         "utførtAvNavKontorKode" to "0403",
-        "meldingTilArbeidsgiver" to "",
         "tidspunkt" to delingstidspunkt,
         "kandidater" to aktørIder.associateWith {
             mapOf(
