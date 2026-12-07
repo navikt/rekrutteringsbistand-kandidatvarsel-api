@@ -1,7 +1,7 @@
 package no.nav.toi.kandidatvarsel
 
-import com.fasterxml.jackson.core.JacksonException
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.core.JacksonException
+import tools.jackson.module.kotlin.readValue
 import java.io.IOException
 import java.net.http.HttpClient
 import java.util.*

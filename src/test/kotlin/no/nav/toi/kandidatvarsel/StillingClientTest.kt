@@ -82,6 +82,12 @@ class StillingClientTest {
     }
 
     @Test
+    fun `returnerer null når påkrevd arbeidsgiver er null`(wm: WireMockRuntimeInfo) {
+        stubStilling(body = """{"title":"Kokk","businessName":null}""")
+        assertThat(klient(wm).getStilling(stillingId)).isNull()
+    }
+
+    @Test
     fun `parser norsk tekst i stillingssvar`(wm: WireMockRuntimeInfo) {
         stubStilling(body = """{"title":"Øya","businessName":"Ås & Øde"}""")
 

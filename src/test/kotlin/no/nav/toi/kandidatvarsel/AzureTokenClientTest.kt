@@ -1,18 +1,12 @@
 package no.nav.toi.kandidatvarsel
 
-import com.github.tomakehurst.wiremock.client.WireMock.aResponse
-import com.github.tomakehurst.wiremock.client.WireMock.containing
-import com.github.tomakehurst.wiremock.client.WireMock.equalTo
-import com.github.tomakehurst.wiremock.client.WireMock.post
-import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
-import com.github.tomakehurst.wiremock.client.WireMock.stubFor
-import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
-import com.github.tomakehurst.wiremock.client.WireMock.verify
+import com.github.tomakehurst.wiremock.client.WireMock.*
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo
 import com.github.tomakehurst.wiremock.junit5.WireMockTest
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
 import java.net.ServerSocket
 import java.net.URLDecoder
 
@@ -104,6 +98,98 @@ class AzureTokenClientTest {
         assertThatThrownBy { klient("http://localhost:${ledigPort()}/token").authToken() }
             .isInstanceOf(RuntimeException::class.java)
             .hasMessageStartingWith("Failed to get token")
+    }
+
+    // Tester for token-svar som avviker fra det normale.
+    // Låser oppførselen ved deserialisering med Jackson 3 (manglende eller null expires_in avvises bevisst).
+
+    private fun stubTokenBody(body: String) = stubFor(
+        post(urlEqualTo("/token")).willReturn(
+            aResponse().withStatus(200).withHeader("Content-Type", "application/json").withBody(body)
+        )
+    )
+
+    private fun assertUgyldigTokenSvar(wm: WireMockRuntimeInfo, body: String) {
+        stubTokenBody(body)
+        assertThatThrownBy { klient("${wm.httpBaseUrl}/token").authToken() }
+            .isExactlyInstanceOf(RuntimeException::class.java)
+            .hasMessage("Failed to get token: ugyldig svar fra token-endepunktet")
+            .hasCauseInstanceOf(JacksonException::class.java)
+    }
+
+    @Test
+    fun `avviser svar uten access_token`(wm: WireMockRuntimeInfo) =
+        assertUgyldigTokenSvar(wm, """{"expires_in":3600}""")
+
+    @Test
+    fun `avviser svar med access_token null`(wm: WireMockRuntimeInfo) =
+        assertUgyldigTokenSvar(wm, """{"access_token":null,"expires_in":3600}""")
+
+    @Test
+    fun `avviser svar uten expires_in`(wm: WireMockRuntimeInfo) =
+        assertUgyldigTokenSvar(wm, """{"access_token":"token-1"}""")
+
+    @Test
+    fun `avviser svar som ikke er gyldig JSON`(wm: WireMockRuntimeInfo) =
+        assertUgyldigTokenSvar(wm, """{"access_token":"token-1",""")
+
+    @Test
+    fun `returnerer tomt access_token uendret`(wm: WireMockRuntimeInfo) {
+        stubTokenBody("""{"access_token":"","expires_in":3600}""")
+        assertThat(klient("${wm.httpBaseUrl}/token").authToken()).isEmpty()
+    }
+
+    @Test
+    fun `godtar expires_in som tall i en streng`(wm: WireMockRuntimeInfo) {
+        stubTokenBody("""{"access_token":"token-1","expires_in":"3600"}""")
+        val klient = klient("${wm.httpBaseUrl}/token")
+
+        assertThat(klient.authToken()).isEqualTo("token-1")
+        klient.authToken()
+
+        verify(1, postRequestedFor(urlEqualTo("/token")))
+    }
+
+    @Test
+    fun `henter nytt token ved hvert kall når expires_in er 0`(wm: WireMockRuntimeInfo) {
+        stubTokenBody("""{"access_token":"token-1","expires_in":0}""")
+        val klient = klient("${wm.httpBaseUrl}/token")
+
+        klient.authToken()
+        klient.authToken()
+
+        verify(2, postRequestedFor(urlEqualTo("/token")))
+    }
+
+    @Test
+    fun `henter nytt token ved hvert kall når expires_in er negativ`(wm: WireMockRuntimeInfo) {
+        stubTokenBody("""{"access_token":"token-1","expires_in":-5}""")
+        val klient = klient("${wm.httpBaseUrl}/token")
+
+        klient.authToken()
+        klient.authToken()
+
+        verify(2, postRequestedFor(urlEqualTo("/token")))
+    }
+
+    @Test
+    fun `avviser svar med expires_in null`(wm: WireMockRuntimeInfo) =
+        assertUgyldigTokenSvar(wm, """{"access_token":"token-1","expires_in":null}""")
+
+    @Test
+    fun `lekker ikke token i feilmeldinger når svaret er ugyldig`(wm: WireMockRuntimeInfo) {
+        stubTokenBody("""{"access_token":"HEMMELIG123","expires_in":{}}""")
+
+        val feil = runCatching { klient("${wm.httpBaseUrl}/token").authToken() }.exceptionOrNull()
+
+        assertThat(feil)
+            .isExactlyInstanceOf(RuntimeException::class.java)
+            .hasMessage("Failed to get token: ugyldig svar fra token-endepunktet")
+            .hasCauseInstanceOf(JacksonException::class.java)
+        generateSequence(feil) { it.cause }.forEach {
+            assertThat(it.message.orEmpty()).doesNotContain("HEMMELIG123")
+            assertThat(it.toString()).doesNotContain("HEMMELIG123")
+        }
     }
 }
 

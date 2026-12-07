@@ -10,7 +10,7 @@ version = "1.0-SNAPSHOT"
 val javalinVersion = "7.2.4"
 val logbackVersion = "1.6.7"
 val logstashLogbackEncoderVersion = "9.0"
-val jacksonVersion = "2.22.3"
+val jackson2Version = "2.22.4"
 val jackson3Version = "3.3.0"
 val javaJwtVersion = "4.6.2"
 val jwksRsaVersion = "0.24.2"
@@ -46,9 +46,17 @@ dependencies {
     implementation("io.javalin:javalin:$javalinVersion")
     implementation("ch.qos.logback:logback-classic:$logbackVersion")
     implementation("net.logstash.logback:logstash-logback-encoder:$logstashLogbackEncoderVersion")
-    implementation(platform("com.fasterxml.jackson:jackson-bom:$jacksonVersion"))
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+
+    // Egen produksjonskode bruker Jackson 3. Jackson 2 kommer fortsatt transitivt via
+    // com.auth0:java-jwt, com.auth0:jwks-rsa og no.nav.tms.varsel:kotlin-builder.
+    // BOM-en låser den transitive Jackson 2-versjonen, slik at JWT-valideringen ikke får en eldre,
+    // sårbar versjon. Fjern linjen når ingen av disse avhengighetene trenger Jackson 2 lenger
+    // (sjekk med `./gradlew dependencies --configuration runtimeClasspath | grep -E 'com\.fasterxml\.jackson.*jackson-(core|databind)'`).
+    implementation(platform("com.fasterxml.jackson:jackson-bom:$jackson2Version"))
+    // Testhjelperne bruker Jackson 2 som uavhengig leser av JSON som appen skriver med Jackson 3.
+    testImplementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     testImplementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+
     implementation(platform("tools.jackson:jackson-bom:$jackson3Version"))
     implementation("tools.jackson.core:jackson-databind")
     implementation("tools.jackson.module:jackson-module-kotlin")

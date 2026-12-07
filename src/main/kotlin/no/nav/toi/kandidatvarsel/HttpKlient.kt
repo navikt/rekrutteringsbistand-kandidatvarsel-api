@@ -1,10 +1,11 @@
 package no.nav.toi.kandidatvarsel
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
-import com.fasterxml.jackson.core.JacksonException
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
+import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.module.kotlin.jacksonMapperBuilder
+import tools.jackson.module.kotlin.readValue
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
@@ -24,8 +25,11 @@ val standardHttpClient: HttpClient = HttpClient.newBuilder()
     .connectTimeout(tidsavbrudd)
     .build()
 
-internal val httpObjectMapper = jacksonObjectMapper()
-    .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+// Ukjente felt ignoreres, og kilde-JSON tas ikke med i feilmeldinger, slik at token ikke kan havne i logg.
+internal val httpObjectMapper = jacksonMapperBuilder()
+    .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+    .disable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
+    .build()
 
 internal fun httpRequest(url: String): HttpRequest.Builder =
     HttpRequest.newBuilder(URI.create(url)).timeout(tidsavbrudd)
