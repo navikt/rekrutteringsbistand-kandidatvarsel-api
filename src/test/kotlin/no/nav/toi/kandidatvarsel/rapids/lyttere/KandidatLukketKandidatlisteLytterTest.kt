@@ -103,9 +103,10 @@ class KandidatLukketKandidatlisteLytterTest {
         assertEquals(2, hentVarsler().size)
         assertEquals(1, flytRapid.inspektør.size)
 
+        val forventetStillingId = UUID.fromString(stillingId)
         val stillingClient = object : StillingClient {
-            override fun getStilling(stillingsId: UUID): Stilling {
-                assertEquals(UUID.fromString(stillingId), stillingsId)
+            override fun getStilling(stillingId: UUID): Stilling {
+                assertEquals(forventetStillingId, stillingId)
                 return Stilling("Utvikler", "Arbeidsgiver AS")
             }
         }
