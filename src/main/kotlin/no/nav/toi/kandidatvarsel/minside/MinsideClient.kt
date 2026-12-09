@@ -2,8 +2,6 @@ package no.nav.toi.kandidatvarsel.minside
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
-import tools.jackson.module.kotlin.jacksonObjectMapper
-import tools.jackson.module.kotlin.readValue
 import no.nav.tms.varsel.action.*
 import no.nav.tms.varsel.builder.VarselActionBuilder
 import no.nav.toi.kandidatvarsel.SecureLog
@@ -12,6 +10,8 @@ import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.slf4j.LoggerFactory
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.readValue
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.seconds
@@ -24,10 +24,15 @@ const val OPPDATERING_TOPIC = "min-side.aapen-varsel-hendelse-v1"
 
 private val secureLog = SecureLog(LoggerFactory.getLogger("no.nav.toi.kandidatvarsel.MinsideClient"))
 
-fun Producer<String, String>.sendBestilling(minsideVarsel: MinsideVarsel, mal: StillingMal, tittel: String, arbeidsgiver: String) {
+fun Producer<String, String>.sendBestilling(
+    minsideVarsel: MinsideVarsel,
+    mal: StillingMal,
+    tittel: String,
+    arbeidsgiver: String
+) {
     val clusterName = System.getenv("NAIS_CLUSTER_NAME") ?: "local"
     val isProd = clusterName == "prod-gcp"
-    
+
     val varselJson = VarselActionBuilder.opprett {
         type = Varseltype.Beskjed
         varselId = minsideVarsel.varselId
@@ -70,7 +75,11 @@ private data class VarselTekster(
 )
 
 /** Genererer tekster for rekrutteringstreff-maler, håndterer parametriserte maler */
-private fun genererTekster(minsideVarsel: MinsideVarsel, mal: RekrutteringstreffMal, log: org.slf4j.Logger): VarselTekster {
+private fun genererTekster(
+    minsideVarsel: MinsideVarsel,
+    mal: RekrutteringstreffMal,
+    log: org.slf4j.Logger
+): VarselTekster {
     return when (mal) {
         is ParametrisertRekrutteringstreffMal -> {
             val endringsTekster = minsideVarsel.hentEndringsTekster()
@@ -90,6 +99,7 @@ private fun genererTekster(minsideVarsel: MinsideVarsel, mal: Rekrutteringstreff
                 epostHtmlBody = epostHtmlBody
             )
         }
+
         else -> {
             VarselTekster(
                 minsideTekst = mal.minsideTekst(),
@@ -103,9 +113,9 @@ private fun genererTekster(minsideVarsel: MinsideVarsel, mal: Rekrutteringstreff
 fun Producer<String, String>.sendBestilling(minsideVarsel: MinsideVarsel, mal: RekrutteringstreffMal) {
     val clusterName = System.getenv("NAIS_CLUSTER_NAME") ?: "local"
     val isProd = clusterName == "prod-gcp"
-    
+
     val genererteTekster = genererTekster(minsideVarsel, mal, log)
-    
+
     val varselJson = VarselActionBuilder.opprett {
         type = Varseltype.Beskjed
         varselId = minsideVarsel.varselId
@@ -155,34 +165,34 @@ data class StatusOppdatering(
 data class EksternVarselBestilt(
     override val varselId: String,
     override val partitionOffset: String,
-): VarselOppdatering
+) : VarselOppdatering
 
 data class EksternVarselVenter(
     override val varselId: String,
     override val partitionOffset: String,
-): VarselOppdatering
+) : VarselOppdatering
 
 data class EksternVarselKansellert(
     override val varselId: String,
     override val partitionOffset: String,
-): VarselOppdatering
+) : VarselOppdatering
 
 data class EksternVarselFerdigstilt(
     override val varselId: String,
     override val partitionOffset: String,
-): VarselOppdatering
+) : VarselOppdatering
 
 data class EksternVarselSendt(
     override val varselId: String,
     override val partitionOffset: String,
     val kanal: Kanal,
-): VarselOppdatering
+) : VarselOppdatering
 
 data class EksternVarselFeilet(
     override val varselId: String,
     override val partitionOffset: String,
     val feilmelding: String,
-): VarselOppdatering
+) : VarselOppdatering
 
 private val minsideObjectMapper = jacksonObjectMapper()
 
@@ -191,10 +201,10 @@ fun Consumer<String, String>.pollOppdateringer(body: (Sequence<VarselOppdatering
 
     val oppdateringer = records.asSequence()
         .filter { it.value() != null }
-        .map { record -> 
+        .map { record ->
             val partitionOffset = "${record.partition()}:${record.offset()}"
             val dto = minsideObjectMapper.readValue<VarselOppdateringDto>(record.value())
-            dto.asDomain(partitionOffset) 
+            dto.asDomain(partitionOffset)
         }
 
     body(oppdateringer)
@@ -219,14 +229,15 @@ private data class VarselOppdateringDto(
             "bestilt" -> EksternVarselBestilt(varselId, partitionOffset)
             "sendt" -> EksternVarselSendt(varselId, partitionOffset, Kanal.valueOf(kanal!!))
             "feilet" -> EksternVarselFeilet(varselId, partitionOffset, feilmelding!!)
-            "venter" ->  EksternVarselVenter(varselId, partitionOffset)
-            "kansellert" ->  EksternVarselKansellert(varselId, partitionOffset)
+            "venter" -> EksternVarselVenter(varselId, partitionOffset)
+            "kansellert" -> EksternVarselKansellert(varselId, partitionOffset)
             "ferdigstilt" -> EksternVarselFerdigstilt(varselId, partitionOffset)
             else -> {
                 secureLog.error("Ukjent status: $status i eksternStatusOppdatert for varselId: $varselId")
                 throw IllegalStateException("Ukjent status: $status i eksternStatusOppdatert")
             }
         }
+
         else -> throw IllegalStateException("Ukjent @event_type '$eventName'")
     }
 }
