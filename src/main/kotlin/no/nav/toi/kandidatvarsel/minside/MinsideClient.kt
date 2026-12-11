@@ -7,10 +7,14 @@ import no.nav.tms.varsel.builder.VarselActionBuilder
 import no.nav.toi.kandidatvarsel.SecureLog
 import no.nav.toi.kandidatvarsel.noClassLogger
 import org.apache.kafka.clients.consumer.Consumer
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.apache.kafka.clients.consumer.ConsumerRecords
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.TopicPartition
+import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
-import tools.jackson.module.kotlin.readValue
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.seconds
@@ -23,6 +27,19 @@ const val OPPDATERING_TOPIC = "min-side.aapen-varsel-hendelse-v1"
 
 private val log = noClassLogger()
 private val secureLog = SecureLog(log)
+
+/**
+ * Hvem Min side registrerer som produsent av varslene denne appen bestiller.
+ * Hendelsene på [OPPDATERING_TOPIC] har de samme verdiene i feltene `namespace` og `appnavn`,
+ * og vi bruker dem til å skille denne appens varsler fra varslene til andre apper,
+ * også andre apper i samme namespace.
+ */
+data class MinsideProdusent(val namespace: String, val appnavn: String)
+
+fun minsideProdusent() = MinsideProdusent(
+    namespace = System.getenv("NAIS_NAMESPACE") ?: "toi",
+    appnavn = System.getenv("NAIS_APP_NAME") ?: "kandidatvarsel-api",
+)
 
 fun Producer<String, String>.sendBestilling(
     minsideVarsel: MinsideVarsel,
@@ -51,11 +68,9 @@ fun Producer<String, String>.sendBestilling(
         }
         aktivFremTil = ZonedDateTime.now(ZoneId.of("Z")).plusWeeks(10)
         sensitivitet = Sensitivitet.Substantial
-        produsent = Produsent(
-            appnavn = System.getenv("NAIS_APP_NAME") ?: "kandidatvarsel-api",
-            cluster = clusterName,
-            namespace = System.getenv("NAIS_NAMESPACE") ?: "toi",
-        )
+        produsent = minsideProdusent().let {
+            Produsent(appnavn = it.appnavn, cluster = clusterName, namespace = it.namespace)
+        }
     }
 
     val metadataFuture = send(ProducerRecord(BESTILLING_TOPIC, minsideVarsel.varselId, varselJson))
@@ -133,11 +148,9 @@ fun Producer<String, String>.sendBestilling(minsideVarsel: MinsideVarsel, mal: R
         }
         aktivFremTil = ZonedDateTime.now(ZoneId.of("Z")).plusWeeks(10)
         sensitivitet = Sensitivitet.Substantial
-        produsent = Produsent(
-            appnavn = System.getenv("NAIS_APP_NAME") ?: "kandidatvarsel-api",
-            cluster = clusterName,
-            namespace = System.getenv("NAIS_NAMESPACE") ?: "toi",
-        )
+        produsent = minsideProdusent().let {
+            Produsent(appnavn = it.appnavn, cluster = clusterName, namespace = it.namespace)
+        }
     }
 
     val metadataFuture = send(ProducerRecord(BESTILLING_TOPIC, minsideVarsel.varselId, varselJson))
@@ -195,20 +208,98 @@ data class EksternVarselFeilet(
 
 private val minsideObjectMapper = jacksonObjectMapper()
 
-fun Consumer<String, String>.pollOppdateringer(body: (Sequence<VarselOppdatering>) -> Unit) {
+/**
+ * Henter neste batch med hendelser fra Min side og gir [body] hendelsene om varsler som
+ * denne appen har bestilt. [denneAppen] er produsentverdiene appen bestiller varsler med.
+ *
+ * Hendelser om varsler fra andre apper hoppes over før de tolkes, slik at de aldri kan stoppe køen.
+ * Hvis en hendelse om denne appens varsler ikke kan tolkes, eller [body] feiler, spoles consumeren
+ * tilbake til starten av batchen, og feilen kastes videre. Neste kall leverer da den samme batchen
+ * på nytt. Køen står heller stille enn at en oppdatering for denne appens varsler går tapt.
+ *
+ * Offset committes bare når hele batchen er behandlet.
+ */
+fun Consumer<String, String>.pollOppdateringer(
+    denneAppen: MinsideProdusent = minsideProdusent(),
+    body: (List<VarselOppdatering>) -> Unit,
+) {
     val records = poll(1.seconds.toJavaDuration())
+    if (records.isEmpty) return
 
-    val oppdateringer = records.asSequence()
-        .filter { it.value() != null }
-        .map { record ->
-            val partitionOffset = "${record.partition()}:${record.offset()}"
-            val dto = minsideObjectMapper.readValue<VarselOppdateringDto>(record.value())
-            dto.asDomain(partitionOffset)
+    try {
+        val oppdateringer = records.mapNotNull { it.tilOppdateringForDenneAppen(denneAppen) }
+        body(oppdateringer)
+    } catch (e: Exception) {
+        spolTilbake(records, e)
+        throw e
+    }
+
+    // Feiler commit, er behandlingen allerede fullført. Da spoler vi ikke tilbake, men lar Kafka
+    // levere batchen på nytt fra siste committede offset. Det kan gi duplikater, men ikke tap.
+    commitSync(records.nesteOffsets())
+}
+
+/** Hvor neste batch skal starte: siste offset + 1 i hver partisjon, også når siste melding ble hoppet over. */
+private fun ConsumerRecords<String, String>.nesteOffsets(): Map<TopicPartition, OffsetAndMetadata> =
+    partitions().associateWith { partisjon -> OffsetAndMetadata(records(partisjon).last().offset() + 1) }
+
+/**
+ * Flytter posisjonen tilbake til første melding i batchen, i partisjonene vi fortsatt har.
+ * Feil herfra legges til [feil], så den opprinnelige feilen ikke går tapt.
+ */
+private fun Consumer<String, String>.spolTilbake(records: ConsumerRecords<String, String>, feil: Exception) {
+    val tildelte = assignment()
+    records.partitions().filter { it in tildelte }.forEach { partisjon ->
+        try {
+            seek(partisjon, records.records(partisjon).first().offset())
+        } catch (seekFeil: Exception) {
+            feil.addSuppressed(seekFeil)
         }
+    }
+}
 
-    body(oppdateringer)
+/**
+ * Tolker hendelsen hvis den gjelder et varsel denne appen har bestilt, og gir `null` hvis
+ * varselet er fra en annen app. Kaster hvis meldingen ikke kan leses, hvis vi ikke kan avgjøre
+ * hvilken app som produserte varselet, eller hvis varselet er denne appens og ikke kan tolkes.
+ */
+private fun ConsumerRecord<String, String>.tilOppdateringForDenneAppen(denneAppen: MinsideProdusent): VarselOppdatering? {
+    val verdi = value() ?: return null
+    val partitionOffset = "${partition()}:${offset()}"
 
-    commitSync()
+    val hendelse = minsideObjectMapper.readTree(verdi)
+    if (!hendelse.isObject) {
+        throw IllegalStateException("Hendelse fra Min side på $partitionOffset er ikke et JSON-objekt")
+    }
+
+    return when (produsentAv(hendelse, denneAppen)) {
+        VarselProdusent.ANNEN_APP -> null
+        VarselProdusent.UKJENT -> throw IllegalStateException(
+            "Kan ikke avgjøre hvilken app som produserte varselet i hendelse fra Min side på $partitionOffset: namespace eller appnavn mangler"
+        )
+        VarselProdusent.DENNE_APPEN -> minsideObjectMapper.treeToValue(hendelse, VarselOppdateringDto::class.java)
+            .asDomain(partitionOffset)
+    }
+}
+
+/** Hvilken app som produserte varselet en hendelse fra Min side gjelder. */
+private enum class VarselProdusent { DENNE_APPEN, ANNEN_APP, UKJENT }
+
+/**
+ * Varselet er fra en annen app hvis `namespace` eller `appnavn` har en annen verdi enn denne appens.
+ * Det er denne appens bare hvis begge feltene har denne appens verdier. Mangler et felt, og det
+ * andre ikke skiller varselet fra denne appens, vet vi ikke hvilken app som produserte det.
+ */
+private fun produsentAv(hendelse: JsonNode, denneAppen: MinsideProdusent): VarselProdusent {
+    val namespace = hendelse.get("namespace")?.takeIf { it.isString }?.asString()
+    val appnavn = hendelse.get("appnavn")?.takeIf { it.isString }?.asString()
+
+    return when {
+        namespace != null && namespace != denneAppen.namespace -> VarselProdusent.ANNEN_APP
+        appnavn != null && appnavn != denneAppen.appnavn -> VarselProdusent.ANNEN_APP
+        namespace == null || appnavn == null -> VarselProdusent.UKJENT
+        else -> VarselProdusent.DENNE_APPEN
+    }
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)

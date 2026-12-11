@@ -1,5 +1,6 @@
 package no.nav.toi.kandidatvarsel.minside
 
+import com.github.navikt.tbd_libs.rapids_and_rivers_api.OutgoingMessage
 import com.github.navikt.tbd_libs.rapids_and_rivers_api.RapidsConnection
 import no.nav.toi.kandidatvarsel.StillingClient
 import no.nav.toi.kandidatvarsel.noClassLogger
@@ -47,8 +48,7 @@ fun sjekkVarselOppdateringer(
     rapidsConnection: RapidsConnection
 ) {
 
-    kafkaConsumer.pollOppdateringer { oppdateringerSeq ->
-        val oppdateringer = oppdateringerSeq.toList()
+    kafkaConsumer.pollOppdateringer { oppdateringer ->
         if (oppdateringer.isEmpty()) return@pollOppdateringer
 
         loggVarsler(oppdateringer)
@@ -118,6 +118,13 @@ private fun publiserPåRapid(varsel: MinsideVarsel, rapidsConnection: RapidsConn
         "type" to varsel.mal.varselType.name
     ) + if (varsel.flettedata != null) mapOf("flettedata" to varsel.flettedata) else emptyMap()
 
-    rapidsConnection.publish(responseDto.mottakerFnr, objectMapper.writeValueAsString(packet))
+    // publish(key, message) kaster ikke når Kafka ikke tar imot meldingen. Vi sjekker derfor resultatet
+    // og kaster selv, slik at transaksjonen rulles tilbake og batchen prøves på nytt.
+    val (_, feilet) = rapidsConnection.publish(
+        listOf(OutgoingMessage(objectMapper.writeValueAsString(packet), responseDto.mottakerFnr))
+    )
+    feilet.firstOrNull()?.let {
+        throw IllegalStateException("Klarte ikke å publisere minsideVarselSvar for varsel ${varsel.varselId} på rapid", it.error)
+    }
 
 }
