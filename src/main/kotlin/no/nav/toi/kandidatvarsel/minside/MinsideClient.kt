@@ -212,8 +212,9 @@ private val minsideObjectMapper = jacksonObjectMapper()
  * Henter neste batch med hendelser fra Min side og gir [body] hendelsene om varsler som
  * denne appen har bestilt. [denneAppen] er produsentverdiene appen bestiller varsler med.
  *
- * Hendelser om varsler fra andre apper hoppes over før de tolkes, slik at de aldri kan stoppe køen.
- * Hvis en hendelse om denne appens varsler ikke kan tolkes, eller [body] feiler, spoles consumeren
+ * Hendelser med kjent produsent fra en annen app hoppes over før de tolkes, slik at de aldri kan
+ * stoppe køen. Hvis en hendelse ikke kan leses som JSON, hvis produsenten er ukjent, hvis en
+ * hendelse om denne appens varsler ikke kan tolkes, eller [body] feiler, spoles consumeren
  * tilbake til starten av batchen, og feilen kastes videre. Neste kall leverer da den samme batchen
  * på nytt. Køen står heller stille enn at en oppdatering for denne appens varsler går tapt.
  *
@@ -267,7 +268,11 @@ private fun ConsumerRecord<String, String>.tilOppdateringForDenneAppen(denneAppe
     val verdi = value() ?: return null
     val partitionOffset = "${partition()}:${offset()}"
 
-    val hendelse = minsideObjectMapper.readTree(verdi)
+    val hendelse = try {
+        minsideObjectMapper.readTree(verdi)
+    } catch (e: Exception) {
+        throw IllegalStateException("Klarte ikke å lese JSON i hendelse fra Min side på $partitionOffset", e)
+    }
     if (!hendelse.isObject) {
         throw IllegalStateException("Hendelse fra Min side på $partitionOffset er ikke et JSON-objekt")
     }
@@ -277,8 +282,12 @@ private fun ConsumerRecord<String, String>.tilOppdateringForDenneAppen(denneAppe
         VarselProdusent.UKJENT -> throw IllegalStateException(
             "Kan ikke avgjøre hvilken app som produserte varselet i hendelse fra Min side på $partitionOffset: namespace eller appnavn mangler"
         )
-        VarselProdusent.DENNE_APPEN -> minsideObjectMapper.treeToValue(hendelse, VarselOppdateringDto::class.java)
-            .asDomain(partitionOffset)
+        VarselProdusent.DENNE_APPEN -> try {
+            minsideObjectMapper.treeToValue(hendelse, VarselOppdateringDto::class.java)
+                .asDomain(partitionOffset)
+        } catch (e: Exception) {
+            throw IllegalStateException("Klarte ikke å tolke hendelse fra Min side på $partitionOffset", e)
+        }
     }
 }
 
@@ -287,12 +296,13 @@ private enum class VarselProdusent { DENNE_APPEN, ANNEN_APP, UKJENT }
 
 /**
  * Varselet er fra en annen app hvis `namespace` eller `appnavn` har en annen verdi enn denne appens.
- * Det er denne appens bare hvis begge feltene har denne appens verdier. Mangler et felt, og det
- * andre ikke skiller varselet fra denne appens, vet vi ikke hvilken app som produserte det.
+ * Det er denne appens bare hvis begge feltene har denne appens verdier. Mangler et felt (eller er
+ * tomt/blankt), og det andre ikke skiller varselet fra denne appens, vet vi ikke hvilken app som
+ * produserte det.
  */
 private fun produsentAv(hendelse: JsonNode, denneAppen: MinsideProdusent): VarselProdusent {
-    val namespace = hendelse.get("namespace")?.takeIf { it.isString }?.asString()
-    val appnavn = hendelse.get("appnavn")?.takeIf { it.isString }?.asString()
+    val namespace = hendelse.get("namespace")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
+    val appnavn = hendelse.get("appnavn")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
 
     return when {
         namespace != null && namespace != denneAppen.namespace -> VarselProdusent.ANNEN_APP

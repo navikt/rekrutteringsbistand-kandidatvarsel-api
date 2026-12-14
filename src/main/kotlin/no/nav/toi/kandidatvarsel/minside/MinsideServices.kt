@@ -118,8 +118,10 @@ private fun publiserPåRapid(varsel: MinsideVarsel, rapidsConnection: RapidsConn
         "type" to varsel.mal.varselType.name
     ) + if (varsel.flettedata != null) mapOf("flettedata" to varsel.flettedata) else emptyMap()
 
-    // publish(key, message) kaster ikke når Kafka ikke tar imot meldingen. Vi sjekker derfor resultatet
-    // og kaster selv, slik at transaksjonen rulles tilbake og batchen prøves på nytt.
+    // KafkaRapid.publish kaster ikke når Kafka ikke tar imot meldingen, men returnerer feilen og kaller
+    // stop() på hele rapiden (som gjør at /internal/alive feiler og podden restartes). Vi sjekker derfor
+    // resultatet og kaster selv, slik at databasetransaksjonen rulles tilbake og minside-offset ikke
+    // committes før podden restartes og batchen prøves på nytt.
     val (_, feilet) = rapidsConnection.publish(
         listOf(OutgoingMessage(objectMapper.writeValueAsString(packet), responseDto.mottakerFnr))
     )

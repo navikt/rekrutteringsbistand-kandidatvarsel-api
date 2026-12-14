@@ -188,12 +188,40 @@ class VarselOppdateringRetryTest {
 
         assertThatThrownBy {
             consumer.pollOppdateringer(denneAppen) {
-                consumer.assign(listOf(TopicPartition(OPPDATERING_TOPIC, P0)))
+                consumer.rebalance(listOf(TopicPartition(OPPDATERING_TOPIC, P0)))
                 throw RuntimeException("databasen er nede")
             }
         }.hasMessage("databasen er nede").satisfies({ assertThat(it.suppressed).isEmpty() })
 
         assertThat(consumer.position(TopicPartition(OPPDATERING_TOPIC, P0))).isEqualTo(0)
+    }
+
+    @Test
+    fun `rebalansering mellom to forsøk bevarer ucommittede meldinger for både beholdt og mistet partisjon`() {
+        val tp0 = TopicPartition(OPPDATERING_TOPIC, P0)
+        val tp1 = TopicPartition(OPPDATERING_TOPIC, P1)
+        val consumer = KafkaLogg(P0, P1).apply {
+            leggTil(partisjon = P0)
+            leggTil(partisjon = P1)
+        }
+        assertThat(consumer.pollOgSamle()).containsExactlyInAnyOrder("$P0:0", "$P1:0")
+        assertThat(consumer.committedOffset(P0)).isEqualTo(1)
+        assertThat(consumer.committedOffset(P1)).isEqualTo(1)
+
+        consumer.leggTil(partisjon = P0)
+        consumer.leggTil(partisjon = P1)
+        consumer.pollMedFeil()
+
+        // Consumeren mister P1 før neste forsøk, og beholder bare P0.
+        consumer.rebalance(listOf(tp0))
+        assertThat(consumer.pollOgSamle()).containsExactly("$P0:1")
+        assertThat(consumer.committedOffset(P0)).isEqualTo(2)
+
+        // Når P1 tildeles igjen, står committed offset fortsatt på 1, så P1:1 går ikke tapt.
+        consumer.rebalance(listOf(tp0, tp1))
+        assertThat(consumer.committedOffset(P1)).isEqualTo(1)
+        assertThat(consumer.pollOgSamle()).containsExactly("$P1:1")
+        assertThat(consumer.committedOffset(P1)).isEqualTo(2)
     }
 
     @Test
@@ -282,6 +310,18 @@ class VarselOppdateringRetryTest {
         assertKøenStopper(hendelse(namespace = null))
 
     @Test
+    fun `melding med tomt namespace og tomt appnavn stopper køen`() =
+        assertKøenStopper(hendelse(namespace = "", appnavn = ""))
+
+    @Test
+    fun `melding med denne appens namespace og blankt appnavn stopper køen`() =
+        assertKøenStopper(hendelse(appnavn = "   "))
+
+    @Test
+    fun `melding med tomt namespace og denne appens appnavn stopper køen`() =
+        assertKøenStopper(hendelse(namespace = ""))
+
+    @Test
     fun `melding med annet namespace uten appnavn hoppes over`() {
         val consumer = KafkaLogg().apply { leggTil(verdi = hendelse(namespace = "team-test", appnavn = null)) }
 
@@ -289,7 +329,15 @@ class VarselOppdateringRetryTest {
         assertThat(consumer.committedOffset()).isEqualTo(1)
     }
 
-    /** En melding som stopper køen, skal ikke kalle behandlingen, ikke committes og leveres på nytt ved hver poll. */
+    @Test
+    fun `melding med annet namespace og tomt appnavn hoppes over`() {
+        val consumer = KafkaLogg().apply { leggTil(verdi = hendelse(namespace = "team-test", appnavn = "")) }
+
+        assertThat(consumer.pollOgSamle()).isEmpty()
+        assertThat(consumer.committedOffset()).isEqualTo(1)
+    }
+
+    /** En melding som stopper køen, skal ikke kalle behandlingen, oppgi partition:offset i feilen, ikke committes og leveres på nytt ved hver poll. */
     private fun assertKøenStopper(verdi: String) {
         val consumer = KafkaLogg().apply {
             leggTil()
@@ -299,6 +347,7 @@ class VarselOppdateringRetryTest {
 
         repeat(2) {
             assertThatThrownBy { consumer.pollOppdateringer(denneAppen) { kalt = true } }
+                .hasMessageContaining("$P0:1")
             assertThat(consumer.position(TopicPartition(OPPDATERING_TOPIC, P0))).isEqualTo(0)
         }
 
@@ -354,7 +403,8 @@ private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer
 
     init {
         val tildelte = partisjoner.map { TopicPartition(OPPDATERING_TOPIC, it) }
-        assign(tildelte)
+        subscribe(listOf(OPPDATERING_TOPIC))
+        rebalance(tildelte)
         updateBeginningOffsets(tildelte.associateWith { 0L })
         updateEndOffsets(tildelte.associateWith { 0L })
     }
