@@ -27,7 +27,7 @@ val tbdLibsVersion = "20261029.1843"
 
 val junitVersion = "6.1.3"
 val assertjVersion = "3.27.7"
-val mockOAuth2ServerVersion = "7.0.1"
+val mockOAuth2ServerVersion = "8.1.0"
 val wiremockVersion = "3.13.2"
 val jsonassertVersion = "1.5.3"
 val testcontainersVersion = "2.0.5"
