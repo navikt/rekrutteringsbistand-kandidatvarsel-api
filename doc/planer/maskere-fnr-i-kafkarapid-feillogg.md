@@ -1,0 +1,65 @@
+# Maskere fødselsnummer i feilloggen fra KafkaRapid
+
+Når `publiserPåRapid` ikke får publisert `minsideVarselSvar` på `toi.rapid-1`, skal fødselsnummeret ikke havne i åpen applikasjonslogg. Vi løser det med et filter i logback-oppsettet. Kafka-nøkkelen og partisjoneringen er uendret.
+
+Saken kommer fra Trello-kortet <https://trello.com/c/YID3ypva>.
+
+## Problem
+
+`publiserPåRapid` i `MinsideServices.kt` bruker `mottakerFnr` som Kafka-nøkkel. Feiler publiseringen, logger `KafkaRapid.publishRecordsInBulk` i tbd-libs (`com.github.navikt.tbd-libs:rapids-and-rivers:20261029.1843`) nøkkelen uten `TEAM_LOGS`-markør:
+
+```kotlin
+log.error(
+    "failed to produce message index=$index of ${messages.size}, key=${record.key}: {}",
+    err.message,
+    err,
+)
+```
+
+Loggingen kom inn i tbd-libs 11. august 2026, og den er uendret på `main` i `navikt/tbd-libs`. En oppgradering fikser den derfor ikke.
+
+De andre publish-kallene i appen (`KandidatCvDeltMedArbeidsgiverBehovLytter` og `KandidatLukketKandidatlisteBehovLytter`) bruker `stillingsId` som nøkkel.
+
+## Løsning
+
+`MaskerKafkaRapidNokkelFilter` er et `TurboFilter` som er registrert i `src/main/resources/logback.xml`. Det reagerer bare på meldinger fra loggeren `com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid` som starter med `failed to produce message`. Filteret gjør tre ting:
+
+- stopper den opprinnelige hendelsen
+- logger hele meldingen med nøkkel og exception på nytt med `TEAM_LOGS`-markør, slik at den bare går til team-logs
+- logger en kopi i åpen logg der nøkkelen er byttet ut med `key=<maskert>`, med exception og stacktrace
+
+Vi har bestemt at vi ikke bytter Kafka-nøkkel, og at fiksen ikke skal avhenge av andre team. Derfor valgte vi bort to andre løsninger:
+
+- Fiks i tbd-libs. Vi ville vært avhengige av at et annet team endrer biblioteket og lager en ny release.
+- Bytte Kafka-nøkkel til for eksempel `varselId`. Det endrer partisjoneringen på `toi.rapid-1`, og vi måtte avklart med konsumentene om de trenger at meldinger for samme person havner på samme partisjon.
+
+### Hvorfor et TurboFilter
+
+Ingen andre Toi-apper bruker et filter som maskerer eller skriver om loggmeldinger. Vi sjekket `rekrutteringsbistand-kandidat-api`, `rekrutteringsbistand-stilling-api`, `rekrutteringsbistand-kandidatsok-api`, `toi-deling-av-cv-api`, `toi-cvdeling-samtykkestatus`, `rekrutteringstreff-backend` og appene i `toi-rapids-and-rivers`.
+
+I Toi logger appkoden personopplysninger med `TEAM_LOGS`-markør. I logback-oppsettet sender et `EvaluatorFilter` med `OnMarkerEvaluator` meldinger med markør til team-logs og resten til stdout. `toi-rapids-and-rivers` har i tillegg et felles bibliotek, `technical-libs/logging`, med `TeamLog` og tester som sjekker oppsettet for team-logs.
+
+Det mønsteret virker ikke her, fordi tbd-libs logger uten markør og vi ikke styrer den koden. Et vanlig filter på en appender kan bare slippe gjennom eller stoppe meldingen. Stopper vi den i stdout, får heller ikke team-logs den, fordi team-logs bare tar imot meldinger med markør. Et `TurboFilter` kjører før appenderne. Det kan stoppe den opprinnelige meldingen og logge den på nytt med markør, og i tillegg logge en maskert kopi.
+
+Ulempen er at filteret er avhengig av teksten i feilmeldingen fra tbd-libs. `KafkaRapidFeilloggTest` feiler hvis teksten endres (se under).
+
+## Test
+
+`KafkaRapidFeilloggTest` bruker ekte `KafkaRapid` mot en broker som ikke finnes (`localhost:1`, `max.block.ms=200`), og laster prod-oppsettet for logback. Testen sjekker at fødselsnummeret ikke finnes i noen hendelse uten `TEAM_LOGS`-markør. Den sjekker også at team-logs får nøkkelen, og at åpen logg får `key=<maskert>` med exception.
+
+Testen var rød før filteret og er grønn etter. Endrer tbd-libs teksten i feilmeldingen, feiler testen, og da må filteret oppdateres.
+
+## Funn i loggene
+
+Loki tar vare på loggene i omtrent 90 dager. Vi søkte etter `failed to produce message` og `key=` med 11 sifre fra 16. september til 15. desember 2026, i både dev og prod. Vi fant ingen treff for `rekrutteringsbistand-kandidatvarsel-api` eller `toi-deling-av-cv-api`. Perioden fra 11. august til 16. september er ikke sjekket.
+
+## Andre Toi-apper
+
+- `toi-deling-av-cv-api` har samme lekkasje. Appen bruker tbd-libs `20260823.1727`, og `SvarfristJobb` og `AktivitetskortJobb` publiserer med fødselsnummer som nøkkel.
+- `toi-cvdeling-samtykkestatus` bruker samme versjon og har det samme `rapidProducer`-mønsteret, men vi fant ingen kall til det.
+- `rekrutteringsbistand-kandidat-api` bruker tbd-libs, men publiserer uten nøkkel.
+- Apper som bruker `com.github.navikt:rapids-and-rivers` er ikke berørt. `KafkaRapid` i `navikt/rapids-and-rivers` logger ikke nøkkelen.
+
+## Neste steg
+
+- Vurdere samme filter i `toi-deling-av-cv-api`.
