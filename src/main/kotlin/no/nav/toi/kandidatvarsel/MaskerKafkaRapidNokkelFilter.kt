@@ -10,15 +10,15 @@ import org.slf4j.MarkerFactory
 /**
  * KafkaRapid i tbd-libs logger Kafka-nøkkelen i åpen logg når publisering feiler:
  * "failed to produce message index=.. of .., key=<nøkkel>: {}". Nøkkelen kan være et fødselsnummer.
- * Filteret stopper den opprinnelige hendelsen, sender den uendret til team-logs og logger en
- * maskert kopi i åpen logg.
+ * Filteret stopper den opprinnelige hendelsen og sender den uendret, med exception, til team-logs.
+ * Åpen logg får bare en kopi uten nøkkel, med exception-typene i årsakskjeden.
  */
 class MaskerKafkaRapidNokkelFilter : TurboFilter() {
 
     private val kafkaRapidLogger = "com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid"
+    private val feilmelding = "failed to produce message"
     private val teamLogs: Marker = MarkerFactory.getMarker("TEAM_LOGS")
-    private val nokkel = Regex("""key=.*?: \{}$""", RegexOption.DOT_MATCHES_ALL)
-    private val maskert = "key=<maskert>: {}"
+    private val loggerPåNytt = ThreadLocal.withInitial { false }
 
     override fun decide(
         marker: Marker?,
@@ -28,21 +28,28 @@ class MaskerKafkaRapidNokkelFilter : TurboFilter() {
         params: Array<out Any?>?,
         t: Throwable?,
     ): FilterReply {
-        if (logger.name != kafkaRapidLogger || format == null) return FilterReply.NEUTRAL
-        if (!format.startsWith("failed to produce message") || !format.contains("key=")) return FilterReply.NEUTRAL
-        if (marker?.contains(teamLogs) == true || format.endsWith(maskert)) return FilterReply.NEUTRAL
+        if (logger.name != kafkaRapidLogger || format?.startsWith(feilmelding) != true) return FilterReply.NEUTRAL
+        if (loggerPåNytt.get() || marker?.contains(teamLogs) == true) return FilterReply.NEUTRAL
 
-        val argumenter = listOfNotNull(*params.orEmpty(), t).toTypedArray()
-        logger.log(teamLogs, level, format, argumenter)
-        logger.log(null, level, maskerNokkel(format), argumenter)
+        val argumenter = if (t == null) params.orEmpty() else arrayOf(*params.orEmpty(), t)
+        val feil = t ?: params?.lastOrNull() as? Throwable
+        loggerPåNytt.set(true)
+        try {
+            logger.log(teamLogs, level, format, argumenter)
+            logger.log(null, level, "${utenNøkkel(format)}key=<maskert>: {} (detaljer i team-logs)", arrayOf(typer(feil)))
+        } finally {
+            loggerPåNytt.set(false)
+        }
         return FilterReply.DENY
     }
 
-    private fun maskerNokkel(format: String) =
-        if (nokkel.containsMatchIn(format)) format.replace(nokkel, maskert)
-        else format.substringBefore("key=") + maskert
+    private fun typer(feil: Throwable?) =
+        generateSequence(feil) { it.cause?.takeIf { årsak -> årsak !== it } }.take(10).joinToString(" <- ") { it.javaClass.name }
 
-    private fun Logger.log(marker: Marker?, level: Level, format: String, argumenter: Array<Any>) {
+    private fun utenNøkkel(format: String) =
+        if (format.contains("key=")) format.substringBefore("key=") else "$feilmelding, "
+
+    private fun Logger.log(marker: Marker?, level: Level, format: String, argumenter: Array<out Any?>) {
         when (level) {
             Level.ERROR -> error(marker, format, *argumenter)
             Level.WARN -> warn(marker, format, *argumenter)

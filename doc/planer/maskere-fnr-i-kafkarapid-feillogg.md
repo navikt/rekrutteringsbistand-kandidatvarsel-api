@@ -26,7 +26,7 @@ De andre publish-kallene i appen (`KandidatCvDeltMedArbeidsgiverBehovLytter` og 
 
 - stopper den opprinnelige hendelsen
 - logger hele meldingen med nøkkel og exception på nytt med `TEAM_LOGS`-markør, slik at den bare går til team-logs
-- logger en kopi i åpen logg der nøkkelen er byttet ut med `key=<maskert>`, med exception og stacktrace
+- logger en kopi i åpen logg der nøkkelen er byttet ut med `key=<maskert>`. Kopien har bare exception-typene i årsakskjeden, ikke meldinger eller stacktrace, fordi en exception-melding også kan inneholde nøkkelen
 
 Vi har bestemt at vi ikke bytter Kafka-nøkkel, og at fiksen ikke skal avhenge av andre team. Derfor valgte vi bort to andre løsninger:
 
@@ -45,9 +45,26 @@ Ulempen er at filteret er avhengig av teksten i feilmeldingen fra tbd-libs. `Kaf
 
 ## Test
 
-`KafkaRapidFeilloggTest` bruker ekte `KafkaRapid` mot en broker som ikke finnes (`localhost:1`, `max.block.ms=200`), og laster prod-oppsettet for logback. Testen sjekker at fødselsnummeret ikke finnes i noen hendelse uten `TEAM_LOGS`-markør. Den sjekker også at team-logs får nøkkelen, og at åpen logg får `key=<maskert>` med exception.
+`KafkaRapidFeilloggTest` bruker ekte `KafkaRapid` mot en broker som ikke finnes (`localhost:1`, `max.block.ms=200`), og laster prod-oppsettet for logback. Testen sender hendelsene gjennom filtrene på konsollappenderen og koder dem til JSON. Deretter sjekker den at fødselsnummeret ikke finnes i noe av det som går til åpen logg. Den sjekker også at team-logs får nøkkelen og exception, og at åpen logg får `key=<maskert>` og exception-typene uten stacktrace. Testen lukker Kafka-klientene selv og kjører med `@Isolated`, fordi den endrer den globale logback-konteksten.
+
+En egen test sjekker nøkler med `{}`, kolon, linjeskift og `key=<maskert>`, og en exception uten melding. `LogbackKonfigurasjonTest` sjekker at appenderne i Nais sender `TEAM_LOGS`-hendelser bare til team-logs og andre hendelser bare til konsollen.
 
 Testen var rød før filteret og er grønn etter. Endrer tbd-libs teksten i feilmeldingen, feiler testen, og da må filteret oppdateres.
+
+## Uavhengig review
+
+`nav-pilot-opus` med GPT-6.3 Astra gjennomgikk commit `9062a615` mot `main`. Implementeringen ble gjort med Claude Opus 5.5. Revieweren gikk gjennom kildekoden til tbd-libs, Kafka-klienten og Logback og fant ingen blokkerende feil. Vi rettet alle funnene:
+
+| # | Alvor | Funn | Slik løste vi det |
+|---|---|---|---|
+| 1 | Bør fikses | Testen lukket ikke Kafka-klientene. `KafkaRapid` lukker ikke producer og consumer når den ikke er startet. | Testen henter producer og consumer med refleksjon og lukker dem i `finally`. |
+| 2 | Bør fikses | Åpen logg fikk hele exception-kjeden. En exception-melding kan inneholde nøkkelen, og testen sjekket bare den øverste meldingen. | Åpen logg får bare exception-typene i årsakskjeden. Testen koder åpen logg til JSON og sjekker hele linja. |
+| 3 | Bør fikses | Testen sjekket markøren, ikke hvor appenderne faktisk sendte hendelsene. | Testen bruker filtrene på konsollappenderen. En ny test i `LogbackKonfigurasjonTest` sjekker rutingen til konsoll og team-logs i Nais. |
+| 4 | Valgfritt | Maskeringen var mer komplisert enn nødvendig, og sperren mot gjentatt logging var avhengig av meldingsteksten. | Vi fjernet regexen og bruker `substringBefore("key=")`. Sperren bruker `ThreadLocal`. En ny test dekker nøkler med `{}`, kolon, linjeskift og `key=<maskert>`. |
+| 5 | Valgfritt | `listOfNotNull` fjernet argumenter som var null med vilje. | Argumentene sendes videre uendret. Testen dekker en exception uten melding. |
+| 6 | Valgfritt | Testen nullstiller den globale logback-konteksten. | Testen kjører med `@Isolated`. |
+
+Revieweren påpekte også at Kafka-produceren kan logge hele recorden, med nøkkel, på `TRACE`. Prod logger på `INFO`. Vi må derfor ikke slå på `TRACE` for `org.apache.kafka`.
 
 ## Funn i loggene
 

@@ -7,12 +7,15 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.LoggingEvent
 import ch.qos.logback.classic.util.LogbackMDCAdapter
 import ch.qos.logback.core.ConsoleAppender
+import ch.qos.logback.core.UnsynchronizedAppenderBase
 import ch.qos.logback.core.spi.AppenderAttachable
+import ch.qos.logback.core.spi.FilterReply
 import ch.qos.logback.core.status.Status
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
+import org.slf4j.MarkerFactory
 import java.io.File
 
 /**
@@ -90,6 +93,24 @@ class LogbackKonfigurasjonTest {
             assertThat(auditLogger).isNotNull
             assertThat(auditLogger!!.isAdditive).isFalse
             assertThat(auditLogger.getAppender("AuditLogger")).isNotNull
+        }
+    }
+
+    @Test
+    fun `i Nais går TEAM_LOGS-hendelser bare til team-logs og andre hendelser bare til konsoll`() {
+        medKonfig(naisEgenskaper) { context ->
+            val konsoll = konsollAppender(context)
+            val teamLogs = (context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs-OTEL") as AppenderAttachable<ILoggingEvent>)
+                .getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+            val logger = context.getLogger("no.nav.toi.test")
+            val medMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "hemmelig", null, null)
+                .apply { addMarker(MarkerFactory.getMarker("TEAM_LOGS")) }
+            val utenMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "åpen", null, null)
+
+            assertThat(konsoll.getFilterChainDecision(medMarkør)).isEqualTo(FilterReply.DENY)
+            assertThat(teamLogs.getFilterChainDecision(medMarkør)).isEqualTo(FilterReply.ACCEPT)
+            assertThat(konsoll.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.ACCEPT)
+            assertThat(teamLogs.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.DENY)
         }
     }
 

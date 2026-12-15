@@ -4,7 +4,10 @@ import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.joran.JoranConfigurator
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.util.ContextInitializer
+import ch.qos.logback.core.ConsoleAppender
 import ch.qos.logback.core.read.ListAppender
+import ch.qos.logback.core.spi.AppenderAttachable
+import ch.qos.logback.core.spi.FilterReply
 import com.github.navikt.tbd_libs.kafka.Config
 import com.github.navikt.tbd_libs.kafka.ConsumerProducerFactory
 import com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid
@@ -14,18 +17,24 @@ import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.Isolated
 import org.slf4j.Logger.ROOT_LOGGER_NAME
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.time.Duration
 import java.util.Properties
 
 /**
  * KafkaRapid i tbd-libs logger Kafka-nøkkelen når publisering feiler. Nøkkelen kan være et fødselsnummer
  * (se publiserPåRapid i MinsideServices), så prod-oppsettet må holde den unna åpen logg.
+ *
+ * KafkaRapid logger via den globale LoggerContext, som testen konfigurerer på nytt. Derfor @Isolated.
  */
+@Isolated
 class KafkaRapidFeilloggTest {
 
     private val fnr = "12345678910"
+    private val kafkaRapidLogger = "com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid"
 
     private val kafkaUtenBroker = object : Config {
         private fun felles(properties: Properties) = Properties().apply {
@@ -46,34 +55,86 @@ class KafkaRapidFeilloggTest {
 
     @Test
     fun `fødselsnummer som Kafka-nøkkel havner bare i team-logs når publisering feiler`() {
-        val hendelser = medProdLogback {
+        medProdLogback { context, hendelser ->
             val rapid = KafkaRapid(
                 factory = ConsumerProducerFactory(kafkaUtenBroker),
                 groupId = "test",
                 rapidTopic = "toi.rapid-1",
                 meterRegistry = SimpleMeterRegistry(),
             )
-            rapid.publish(fnr, """{"@event_name":"minsideVarselSvar"}""")
+            try {
+                rapid.publish(fnr, """{"@event_name":"minsideVarselSvar"}""")
+            } finally {
+                lukkKafkaKlienter(rapid)
+            }
+
+            val konsoll = konsollAppender(context)
+            val åpenLogg = hendelser.filter { konsoll.getFilterChainDecision(it) != FilterReply.DENY }
+            val åpneLinjerMedFnr = åpenLogg
+                .map { String(konsoll.encoder.encode(it)) }
+                .filter { it.contains(fnr) }
+                .map { it.replace(fnr, "<fnr>") }
+            assertThat(åpneLinjerMedFnr).isEmpty()
+
+            val feilITeamLogs = hendelser.filter { it.erTeamLogs() && it.formattedMessage.startsWith("failed to produce message") }
+            assertThat(feilITeamLogs).singleElement().satisfies({
+                assertThat(it.formattedMessage).contains("key=$fnr")
+                assertThat(it.throwableProxy).isNotNull
+            })
+            assertThat(åpenLogg.filter { it.formattedMessage.startsWith("failed to produce message") })
+                .singleElement().satisfies({
+                    assertThat(it.formattedMessage).contains("key=<maskert>").contains("ExecutionException <- org.apache.kafka.common.errors.TimeoutException")
+                    assertThat(it.throwableProxy).isNull()
+                })
         }
+    }
 
-        val feillogg = hendelser.filter { it.formattedMessage.startsWith("failed to produce message") }
-        val (teamLogs, åpenLogg) = feillogg.partition { it.erTeamLogs() }
+    @Test
+    fun `nøkler med spesialtegn og meldinger uten feiltekst maskeres`() {
+        val nøkler = listOf("HEMMELIG{}", "HEMMELIG: {}", "linje1\nHEMMELIG", "key=<maskert>HEMMELIG")
+        nøkler.forEach { nøkkel ->
+            val context = LoggerContext().apply { addTurboFilter(MaskerKafkaRapidNokkelFilter()) }
+            val appender = ListAppender<ILoggingEvent>().apply { this.context = context; start() }
+            context.getLogger(ROOT_LOGGER_NAME).addAppender(appender)
 
-        val åpneHendelserMedFnr = hendelser
-            .filterNot { it.erTeamLogs() }
-            .filter { it.formattedMessage.contains(fnr) || it.throwableProxy?.message.orEmpty().contains(fnr) }
-            .map { "${it.loggerName}: ${it.formattedMessage.replace(fnr, "<fnr>")}" }
-        assertThat(åpneHendelserMedFnr).isEmpty()
-        assertThat(teamLogs).singleElement().satisfies({ assertThat(it.formattedMessage).contains("key=$fnr") })
-        assertThat(åpenLogg).singleElement().satisfies({
-            assertThat(it.formattedMessage).contains("key=<maskert>")
-            assertThat(it.throwableProxy).isNotNull
-        })
+            val feil = IllegalStateException(null as String?, RuntimeException("årsak"))
+            context.getLogger(kafkaRapidLogger)
+                .error("failed to produce message index=0 of 1, key=$nøkkel: {}", feil.message, feil)
+
+            val (teamLogs, åpenLogg) = appender.list.partition { it.erTeamLogs() }
+            assertThat(teamLogs).singleElement().satisfies({
+                assertThat(it.formattedMessage).startsWith("failed to produce message index=0 of 1, key=").contains("HEMMELIG")
+                if ("{}" !in nøkkel) assertThat(it.formattedMessage).endsWith(": null")
+                assertThat(it.throwableProxy).isNotNull
+            })
+            assertThat(åpenLogg).singleElement().satisfies({
+                assertThat(it.formattedMessage).doesNotContain("HEMMELIG").isEqualTo(
+                    "failed to produce message index=0 of 1, key=<maskert>: java.lang.IllegalStateException <- java.lang.RuntimeException (detaljer i team-logs)"
+                )
+                assertThat(it.throwableProxy).isNull()
+            })
+            context.stop()
+        }
     }
 
     private fun ILoggingEvent.erTeamLogs() = markerList.orEmpty().any { it.name == "TEAM_LOGS" }
 
-    private fun medProdLogback(block: () -> Unit): List<ILoggingEvent> {
+    // KafkaRapid lukker ikke producer og consumer når den ikke er startet, så testen gjør det selv.
+    private fun lukkKafkaKlienter(rapid: KafkaRapid) {
+        listOf("producer", "consumer").forEach { felt ->
+            val klient = KafkaRapid::class.java.getDeclaredField(felt).apply { isAccessible = true }.get(rapid)
+            klient.javaClass.getMethod("close", Duration::class.java).invoke(klient, Duration.ZERO)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> {
+        val otel = context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana-OTEL")
+            as AppenderAttachable<ILoggingEvent>
+        return otel.getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
+    }
+
+    private fun medProdLogback(block: (LoggerContext, List<ILoggingEvent>) -> Unit) {
         val context = LoggerFactory.getILoggerFactory() as LoggerContext
         val appender = ListAppender<ILoggingEvent>()
         try {
@@ -85,8 +146,7 @@ class KafkaRapidFeilloggTest {
             appender.context = context
             appender.start()
             context.getLogger(ROOT_LOGGER_NAME).addAppender(appender)
-            block()
-            return appender.list.toList()
+            block(context, appender.list)
         } finally {
             context.reset()
             ContextInitializer(context).autoConfig()
