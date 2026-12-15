@@ -115,15 +115,13 @@ class LogbackKonfigurasjonTest {
     }
 
     @Test
-    fun `Kafka-klienten logger ikke på TRACE eller DEBUG, fordi den da kan logge Kafka-nøkkelen (fødselsnummer) i åpen logg`() {
+    fun `prod-oppsettet slår ikke på TRACE eller DEBUG for noen Kafka-logger, fordi Kafka da kan logge nøkkelen (fødselsnummer)`() {
         listOf(emptyMap(), naisEgenskaper).forEach { egenskaper ->
             medKonfig(egenskaper) { context ->
-                listOf(
-                    "org.apache.kafka.clients.producer.KafkaProducer",
-                    "org.apache.kafka.clients.producer.internals.Sender",
-                    "org.apache.kafka.clients.consumer.KafkaConsumer",
-                    "org.apache.kafka.clients.consumer.internals.Fetcher",
-                ).forEach { navn ->
+                // KafkaProducer logger hele recorden, med nøkkel, på TRACE
+                val kafkaLoggere = listOf("org.apache.kafka", "org.apache.kafka.clients.producer.KafkaProducer") +
+                    context.loggerList.map { it.name }.filter { it.startsWith("org.apache.kafka.") }
+                kafkaLoggere.forEach { navn ->
                     assertThat(context.getLogger(navn).isDebugEnabled).describedAs(navn).isFalse
                 }
             }

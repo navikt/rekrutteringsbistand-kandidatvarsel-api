@@ -64,9 +64,20 @@ Testen var rød før filteret og er grønn etter. Endrer tbd-libs teksten i feil
 | 5 | Valgfritt | `listOfNotNull` fjernet argumenter som var null med vilje. | Argumentene sendes videre uendret. Testen dekker en exception uten melding. |
 | 6 | Valgfritt | Testen nullstiller den globale logback-konteksten. | Testen kjører med `@Isolated`. |
 
-Revieweren påpekte også at Kafka-produceren kan logge hele recorden, med nøkkel, på `TRACE`. Prod logger på `INFO`, og nivået kan bare endres i `logback.xml`, fordi oppsettet verken leses på nytt mens appen kjører eller er tilgjengelig via JMX. En test i `LogbackKonfigurasjonTest` feiler hvis prod-oppsettet slår på `TRACE` eller `DEBUG` for producer- eller consumer-loggerne i Kafka-klienten, både i og utenfor Nais.
+Revieweren påpekte også at Kafka-produceren kan logge hele recorden, med nøkkel, på `TRACE`. Prod-oppsettet logger på `INFO`. Vi har ikke funnet noe i appen eller Nais-manifestet som endrer nivået for Kafka mens appen kjører, og oppsettet blir verken lest på nytt eller er tilgjengelig via JMX. En test i `LogbackKonfigurasjonTest` laster prod-`logback.xml`, både i og utenfor Nais. Den feiler hvis `org.apache.kafka`, `KafkaProducer` eller en logger som er satt opp under `org.apache.kafka.`, logger på `TRACE` eller `DEBUG`. Testen dekker ikke en annen konfigurasjonsfil, for eksempel via `-Dlogback.configurationFile`, eller nivåer som endres i koden.
 
 Vi vurderte også å la filteret sende `TRACE` og `DEBUG` fra `org.apache.kafka` til team-logs. Det ble mye kode for en risiko vi kan stoppe med en test, så vi valgte testen.
+
+### Review av testen for Kafka-nivået
+
+`nav-pilot-opus` med GPT-6.3 Astra gjennomgikk branchen på `b29101d` mot `main`. Revieweren fant ingen blokkerende feil, bekreftet at rettelsene fra første review fortsatt gjelder, og anbefalte å beholde testen i stedet for filterregelen.
+
+| # | Alvor | Funn | Slik løste vi det |
+|---|---|---|---|
+| 1 | Bør fikses | Testen sjekket bare fire navngitte loggere. En egen nivåinnstilling for for eksempel `ClassicKafkaConsumer` ble ikke fanget. | Testen sjekker `org.apache.kafka`, `KafkaProducer` og alle loggere som er satt opp under `org.apache.kafka.`. |
+| 2 | Bør fikses | Dokumentet sa at nivået bare kan endres i `logback.xml`. | Avsnittet over sier nå hva testen dekker og ikke dekker. |
+| 3 | Valgfritt | Testnavnet lovet mer enn testen sjekket. | Nytt testnavn. |
+| 4 | Valgfritt | `Marker.contains(Marker)` i filteret er deprecated. | Akseptert. Det gir ingen funksjonell feil. |
 
 ## Funn i loggene
 
