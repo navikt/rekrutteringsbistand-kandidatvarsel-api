@@ -29,7 +29,7 @@ class MaskerKafkaRapidNokkelFilter : TurboFilter() {
         t: Throwable?,
     ): FilterReply {
         if (logger.name != kafkaRapidLogger || format?.startsWith(feilmelding) != true) return FilterReply.NEUTRAL
-        if (loggerPåNytt.get() || marker?.contains(teamLogs) == true) return FilterReply.NEUTRAL
+        if (loggerPåNytt.get() || marker?.name == teamLogs.name) return FilterReply.NEUTRAL
 
         val argumenter = if (t == null) params.orEmpty() else arrayOf(*params.orEmpty(), t)
         val feil = t ?: params?.lastOrNull() as? Throwable

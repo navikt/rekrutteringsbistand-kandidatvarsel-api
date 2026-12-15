@@ -77,7 +77,7 @@ Vi vurderte også å la filteret sende `TRACE` og `DEBUG` fra `org.apache.kafka`
 | 1 | Bør fikses | Testen sjekket bare fire navngitte loggere. En egen nivåinnstilling for for eksempel `ClassicKafkaConsumer` ble ikke fanget. | Testen sjekker `org.apache.kafka`, `KafkaProducer` og alle loggere som er satt opp under `org.apache.kafka.`. |
 | 2 | Bør fikses | Dokumentet sa at nivået bare kan endres i `logback.xml`. | Avsnittet over sier nå hva testen dekker og ikke dekker. |
 | 3 | Valgfritt | Testnavnet lovet mer enn testen sjekket. | Nytt testnavn. |
-| 4 | Valgfritt | `Marker.contains(Marker)` i filteret er deprecated. | Akseptert. Det gir ingen funksjonell feil. |
+| 4 | Valgfritt | `Marker.contains(Marker)` i filteret er deprecated. | Filteret sammenligner markørnavnet. I SLF4J 2 kan markører ikke ha barn, så det gir samme resultat. |
 
 ## Funn i loggene
 
