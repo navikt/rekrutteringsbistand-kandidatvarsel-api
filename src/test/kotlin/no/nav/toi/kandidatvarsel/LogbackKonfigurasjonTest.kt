@@ -115,6 +115,22 @@ class LogbackKonfigurasjonTest {
     }
 
     @Test
+    fun `Kafka-klienten logger ikke på TRACE eller DEBUG, fordi den da kan logge Kafka-nøkkelen (fødselsnummer) i åpen logg`() {
+        listOf(emptyMap(), naisEgenskaper).forEach { egenskaper ->
+            medKonfig(egenskaper) { context ->
+                listOf(
+                    "org.apache.kafka.clients.producer.KafkaProducer",
+                    "org.apache.kafka.clients.producer.internals.Sender",
+                    "org.apache.kafka.clients.consumer.KafkaConsumer",
+                    "org.apache.kafka.clients.consumer.internals.Fetcher",
+                ).forEach { navn ->
+                    assertThat(context.getLogger(navn).isDebugEnabled).describedAs(navn).isFalse
+                }
+            }
+        }
+    }
+
+    @Test
     fun `konsoll-appender skriver JSON med melding og nivå`() {
         medKonfig(emptyMap()) { context ->
             val logger = context.getLogger("no.nav.toi.test")

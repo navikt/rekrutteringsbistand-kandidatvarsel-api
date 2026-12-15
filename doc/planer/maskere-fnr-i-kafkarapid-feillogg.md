@@ -22,7 +22,7 @@ De andre publish-kallene i appen (`KandidatCvDeltMedArbeidsgiverBehovLytter` og 
 
 ## Løsning
 
-`MaskerKafkaRapidNokkelFilter` er et `TurboFilter` som er registrert i `src/main/resources/logback.xml`. Filteret har to regler. Den første maskerer feilmeldingen fra `KafkaRapid`, og den andre sender detaljlogger fra Kafka-klienten til team-logs (se «TRACE og DEBUG fra Kafka-klienten»). Den første regelen reagerer bare på meldinger fra loggeren `com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid` som starter med `failed to produce message`. Den gjør tre ting:
+`MaskerKafkaRapidNokkelFilter` er et `TurboFilter` som er registrert i `src/main/resources/logback.xml`. Det reagerer bare på meldinger fra loggeren `com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid` som starter med `failed to produce message`. Filteret gjør tre ting:
 
 - stopper den opprinnelige hendelsen
 - logger hele meldingen med nøkkel og exception på nytt med `TEAM_LOGS`-markør, slik at den bare går til team-logs
@@ -39,13 +39,9 @@ Ingen andre Toi-apper bruker et filter som maskerer eller skriver om loggmelding
 
 I Toi logger appkoden personopplysninger med `TEAM_LOGS`-markør. I logback-oppsettet sender et `EvaluatorFilter` med `OnMarkerEvaluator` meldinger med markør til team-logs og resten til stdout. `toi-rapids-and-rivers` har i tillegg et felles bibliotek, `technical-libs/logging`, med `TeamLog` og tester som sjekker oppsettet for team-logs.
 
-Det mønsteret virker ikke her, fordi tbd-libs logger uten markør og vi ikke styrer den koden. Med dagens oppsett tar team-logs bare imot meldinger med markør, så et filter som stopper meldingen i stdout, stopper den også for team-logs. Vi kunne gitt begge appenderne en egen regel for disse loggerne, men feilmeldingen fra `KafkaRapid` trenger to ulike versjoner: hele meldingen i team-logs og en maskert kopi i åpen logg. Det kan ikke et appenderfilter lage. Et `TurboFilter` kjører før appenderne. Det kan stoppe den opprinnelige meldingen og logge den på nytt med markør, og i tillegg logge en maskert kopi. Vi bruker samme filter for detaljloggene fra Kafka-klienten, så all slik ruting ligger på ett sted.
+Det mønsteret virker ikke her, fordi tbd-libs logger uten markør og vi ikke styrer den koden. Et vanlig filter på en appender kan bare slippe gjennom eller stoppe meldingen. Stopper vi den i stdout, får heller ikke team-logs den, fordi team-logs bare tar imot meldinger med markør. Et `TurboFilter` kjører før appenderne. Det kan stoppe den opprinnelige meldingen og logge den på nytt med markør, og i tillegg logge en maskert kopi.
 
 Ulempen er at filteret er avhengig av teksten i feilmeldingen fra tbd-libs. `KafkaRapidFeilloggTest` feiler hvis teksten endres (se under).
-
-### TRACE og DEBUG fra Kafka-klienten
-
-Kafka-klienten kan logge hele recorden, med nøkkel, på `TRACE` og `DEBUG`. Prod logger på `INFO`, men vi vil ikke at en feil i nivåoppsettet skal få fødselsnummer ut i åpen logg. Filteret sender derfor alle hendelser på `TRACE` og `DEBUG` fra `org.apache.kafka`, både producer og consumer, bare til team-logs. Nivået bestemmer fortsatt om hendelsene logges i det hele tatt. Er nivået av, avviser filteret hendelsen selv. Da sjekker ikke Logback nivået en gang til, og en endring av nivået mellom de to sjekkene kan ikke slippe hendelsen gjennom til åpen logg. `INFO` og høyere fra Kafka-klienten står fortsatt i åpen logg, fordi vi trenger dem for å se driftsfeil.
 
 ## Test
 
@@ -53,9 +49,7 @@ Kafka-klienten kan logge hele recorden, med nøkkel, på `TRACE` og `DEBUG`. Pro
 
 En egen test sjekker nøkler med `{}`, kolon, linjeskift og `key=<maskert>`, og en exception uten melding. `LogbackKonfigurasjonTest` sjekker at appenderne i Nais sender `TEAM_LOGS`-hendelser bare til team-logs og andre hendelser bare til konsollen.
 
-Integrasjonstesten slår også på `TRACE` for `org.apache.kafka` og sjekker at alle hendelser på `TRACE` og `DEBUG` fra den ekte Kafka-klienten går til team-logs. En enhetstest logger på alle nivåer fra `TRACE` til `ERROR` slik Kafka gjør det, via `LocationAwareLogger.log`. Den bruker producer- og consumer-loggere med effektivt nivå `TRACE`, `DEBUG` og `INFO`, og en barnelogger med eget nivå. Testen sjekker at `TRACE` og `DEBUG` bare går til team-logs når nivået er på, og at `INFO`, `WARN` og `ERROR` går til åpen logg.
-
-Testen var rød før filteret og er grønn etter. Uten regelen for `TRACE` og `DEBUG` blir de to testene som dekker den, røde. Endrer tbd-libs teksten i feilmeldingen, feiler testen, og da må filteret oppdateres.
+Testen var rød før filteret og er grønn etter. Endrer tbd-libs teksten i feilmeldingen, feiler testen, og da må filteret oppdateres.
 
 ## Uavhengig review
 
@@ -70,21 +64,9 @@ Testen var rød før filteret og er grønn etter. Uten regelen for `TRACE` og `D
 | 5 | Valgfritt | `listOfNotNull` fjernet argumenter som var null med vilje. | Argumentene sendes videre uendret. Testen dekker en exception uten melding. |
 | 6 | Valgfritt | Testen nullstiller den globale logback-konteksten. | Testen kjører med `@Isolated`. |
 
-Revieweren påpekte også at Kafka-produceren kan logge hele recorden, med nøkkel, på `TRACE`. Det har vi løst i filteret, se «TRACE og DEBUG fra Kafka-klienten» under Løsning.
+Revieweren påpekte også at Kafka-produceren kan logge hele recorden, med nøkkel, på `TRACE`. Prod logger på `INFO`, og nivået kan bare endres i `logback.xml`, fordi oppsettet verken leses på nytt mens appen kjører eller er tilgjengelig via JMX. En test i `LogbackKonfigurasjonTest` feiler hvis prod-oppsettet slår på `TRACE` eller `DEBUG` for producer- eller consumer-loggerne i Kafka-klienten, både i og utenfor Nais.
 
-### Review av regelen for TRACE og DEBUG
-
-`nav-pilot-opus` med GPT-6.3 Astra gjennomgikk de ucommittede endringene på toppen av `cad29100`. Revieweren fant ingen blokkerende feil.
-
-| # | Alvor | Funn | Slik løste vi det |
-|---|---|---|---|
-| 7 | Bør fikses | Filteret returnerte `NEUTRAL` når nivået var av. Da sjekker Logback nivået en gang til, og endres nivået mellom de to sjekkene, kan hendelsen havne i åpen logg. | Filteret returnerer `DENY`. Kall som bare spør om nivået er på (`isTraceEnabled` og lignende), får fortsatt `NEUTRAL`. |
-| 8 | Bør fikses | Nivåtesten dekket ikke `WARN`, `ERROR`, effektivt nivå `DEBUG` eller en barnelogger med eget nivå. | Testen dekker nå alle disse. |
-| 9 | Valgfritt | Når filteret logger hendelsen på nytt, peker caller-info på filteret i stedet for på Kafka. | Akseptert. Encoderen tar ikke med caller-info. |
-| 10 | Valgfritt | Mens filteret logger på nytt, slipper `ThreadLocal`-sperren gjennom alle loggkall på samme tråd. | Akseptert. Sperren trengs for den maskerte kopien, og vi fant ingen konkret lekkasje. |
-| 11 | Valgfritt | Plandokumentet beskrev filteret for snevert. | Rettet i seksjonene Løsning og Test. |
-
-Revieweren påpekte at Kafka-klienten har `ErrorLoggingCallback`, som kan logge nøkkel og verdi på `ERROR`. `KafkaRapid` bruker den ikke. Filteret maskerer ikke personopplysninger generelt, så ved oppgradering av tbd-libs eller Kafka-klienten bør vi sjekke om nye loggkall kan inneholde nøkkelen.
+Vi vurderte også å la filteret sende `TRACE` og `DEBUG` fra `org.apache.kafka` til team-logs. Det ble mye kode for en risiko vi kan stoppe med en test, så vi valgte testen.
 
 ## Funn i loggene
 

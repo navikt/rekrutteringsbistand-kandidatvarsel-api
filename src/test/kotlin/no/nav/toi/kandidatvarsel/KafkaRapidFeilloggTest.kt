@@ -1,7 +1,5 @@
 package no.nav.toi.kandidatvarsel
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.joran.JoranConfigurator
 import ch.qos.logback.classic.spi.ILoggingEvent
@@ -71,8 +69,6 @@ class KafkaRapidFeilloggTest {
             }
 
             val konsoll = konsollAppender(context)
-            val kafkaTraceOgDebug = hendelser.filter { it.loggerName.startsWith("org.apache.kafka") && it.level.levelInt < Level.INFO_INT }
-            assertThat(kafkaTraceOgDebug).isNotEmpty.allMatch { it.erTeamLogs() }
             val åpenLogg = hendelser.filter { konsoll.getFilterChainDecision(it) != FilterReply.DENY }
             val åpneLinjerMedFnr = åpenLogg
                 .map { String(konsoll.encoder.encode(it)) }
@@ -121,45 +117,6 @@ class KafkaRapidFeilloggTest {
         }
     }
 
-    @Test
-    fun `TRACE og DEBUG fra Kafka-klienten går bare til team-logs`() {
-        val context = LoggerContext().apply { addTurboFilter(MaskerKafkaRapidNokkelFilter()) }
-        val appender = ListAppender<ILoggingEvent>().apply { this.context = context; start() }
-        context.getLogger(ROOT_LOGGER_NAME).addAppender(appender)
-        val kafka = context.getLogger("org.apache.kafka")
-        val producer = context.getLogger("org.apache.kafka.clients.producer.KafkaProducer")
-        val consumer = context.getLogger("org.apache.kafka.clients.consumer.internals.Fetcher")
-        val alleNivåer = listOf(Level.TRACE, Level.DEBUG, Level.INFO, Level.WARN, Level.ERROR)
-        val åpent = listOf(Level.INFO, Level.WARN, Level.ERROR)
-
-        // Kafka-klienten logger via LocationAwareLogger.log, med ferdig formatert melding og exception separat
-        fun loggAlleNivåer(logger: Logger): Pair<List<Level>, List<Level>> {
-            appender.list.clear()
-            alleNivåer.forEach {
-                logger.log(null, javaClass.name, Level.toLocationAwareLoggerInteger(it), "record med key HEMMELIG", null, IllegalStateException("feil"))
-            }
-            val (teamLogs, åpenLogg) = appender.list.partition { it.erTeamLogs() }
-            assertThat(teamLogs).allMatch { it.formattedMessage == "record med key HEMMELIG" && it.throwableProxy != null }
-            return teamLogs.map { it.level } to åpenLogg.map { it.level }
-        }
-
-        kafka.level = Level.TRACE
-        assertThat(producer.isTraceEnabled).isTrue
-        assertThat(loggAlleNivåer(producer)).isEqualTo(listOf(Level.TRACE, Level.DEBUG) to åpent)
-        assertThat(loggAlleNivåer(consumer)).isEqualTo(listOf(Level.TRACE, Level.DEBUG) to åpent)
-
-        kafka.level = Level.DEBUG
-        assertThat(loggAlleNivåer(producer)).isEqualTo(listOf(Level.DEBUG) to åpent)
-
-        kafka.level = Level.INFO
-        assertThat(producer.isTraceEnabled).isFalse
-        assertThat(loggAlleNivåer(producer)).isEqualTo(emptyList<Level>() to åpent)
-
-        consumer.level = Level.TRACE
-        assertThat(loggAlleNivåer(consumer)).isEqualTo(listOf(Level.TRACE, Level.DEBUG) to åpent)
-        context.stop()
-    }
-
     private fun ILoggingEvent.erTeamLogs() = markerList.orEmpty().any { it.name == "TEAM_LOGS" }
 
     // KafkaRapid lukker ikke producer og consumer når den ikke er startet, så testen gjør det selv.
@@ -186,8 +143,6 @@ class KafkaRapidFeilloggTest {
                 this.context = context
                 doConfigure(File("src/main/resources/logback.xml"))
             }
-            // Kafka-klienten kan logge recorden med nøkkel på TRACE. Slår det på for å sjekke at ingenting havner i åpen logg.
-            context.getLogger("org.apache.kafka").level = Level.TRACE
             appender.context = context
             appender.start()
             context.getLogger(ROOT_LOGGER_NAME).addAppender(appender)

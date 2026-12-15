@@ -2,7 +2,7 @@
     <!-- Log detailed information about the Logback initialization process at application startup. -->
     <statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener"/>
 
-    <!-- Holder Kafka-nøkler (kan være fødselsnummer) unna åpen logg: feilloggen fra KafkaRapid, og TRACE/DEBUG fra Kafka-klienten -->
+    <!-- KafkaRapid logger Kafka-nøkkelen (kan være fødselsnummer) i åpen logg når publisering feiler -->
     <turboFilter class="no.nav.toi.kandidatvarsel.MaskerKafkaRapidNokkelFilter"/>
 
     <appender name="loggIJsonFormatTilKibana" class="ch.qos.logback.core.ConsoleAppender">
