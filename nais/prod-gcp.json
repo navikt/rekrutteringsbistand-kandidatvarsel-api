@@ -6,6 +6,20 @@
         "https://rekrutteringsbistand-kandidatvarsel-api.intern.nav.no"
     ],
     "env": {},
+    "replicas": {
+        "min": 2,
+        "max": 4,
+        "cpuThresholdPercentage": 80
+    },
+    "resources": {
+        "requests": {
+            "cpu": "200m",
+            "memory": "640Mi"
+        },
+        "limits": {
+            "memory": "768Mi"
+        }
+    },
     "dbTier": "db-custom-1-3840",
     "gcp_db_point_in_time_recovery": true,
     "gcp_db_query_string_length": 4500,
