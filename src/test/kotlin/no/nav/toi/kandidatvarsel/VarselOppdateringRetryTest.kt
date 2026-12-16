@@ -240,6 +240,38 @@ class VarselOppdateringRetryTest {
             .satisfies({ assertThat(it.suppressed).containsExactly(seekFeil) })
     }
 
+    @Test
+    fun `consumeren lukkes når tilbakespolingen feiler, så ingen senere batch committes forbi batchen som feilet`() {
+        val consumer = KafkaLogg().apply { leggTil() }
+        assertThat(consumer.pollOgSamle()).containsExactly("$P0:0")
+        assertThat(consumer.committedOffset()).isEqualTo(1)
+
+        consumer.leggTil()
+        assertThatThrownBy {
+            consumer.pollOppdateringer(denneAppen) {
+                consumer.seekFeil = IllegalStateException("seek feilet")
+                throw RuntimeException("databasen er nede")
+            }
+        }.hasMessage("databasen er nede")
+        consumer.seekFeil = null
+        assertThat(consumer.closed()).isTrue()
+
+        // backgroundThread kaller pollOppdateringer på nytt. Den lukkede consumeren skal kaste
+        // i stedet for å levere neste melding og committe forbi P0:1, som ble rullet tilbake.
+        consumer.leggTil()
+        assertThatThrownBy { consumer.pollOgSamle() }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(consumer.commits).containsExactly(mapOf(P0 to 1L))
+    }
+
+    @Test
+    fun `consumeren lukkes ikke når tilbakespolingen lykkes`() {
+        val consumer = KafkaLogg().apply { leggTil() }
+
+        consumer.pollMedFeil()
+
+        assertThat(consumer.closed()).isFalse()
+    }
+
     // Filtrering på eierskap
 
     @Test
@@ -387,7 +419,7 @@ private fun hendelse(
         "namespace" to namespace,
         "appnavn" to appnavn,
     )
-    felt.forEach { (navn, verdi) -> alle[navn] = verdi }
+    felt.forEach { [navn, verdi] -> alle[navn] = verdi }
     return alle.filterValues { it != null }.entries.joinToString(",", "{", "}") { (navn, verdi) -> "\"$navn\":\"$verdi\"" }
 }
 
@@ -400,6 +432,9 @@ private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer
     private val logg = mutableMapOf<TopicPartition, MutableList<ConsumerRecord<String, String>>>()
     var commitFeil: RuntimeException? = null
     var seekFeil: RuntimeException? = null
+
+    /** Alle vellykkede commits, som partisjon til offset. Kan leses også etter at consumeren er lukket. */
+    val commits = mutableListOf<Map<Int, Long>>()
 
     init {
         val tildelte = partisjoner.map { TopicPartition(OPPDATERING_TOPIC, it) }
@@ -425,6 +460,8 @@ private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer
 
     @Synchronized
     override fun poll(timeout: Duration): ConsumerRecords<String, String> {
+        // Som KafkaConsumer: en lukket consumer kan ikke polle.
+        check(!closed()) { "This consumer has already been closed." }
         val leverte = assignment()
             .associateWith { tp -> logg[tp].orEmpty().filter { it.offset() >= position(tp) } }
             .filterValues { it.isNotEmpty() }
@@ -445,5 +482,6 @@ private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer
     override fun commitSync(offsets: Map<TopicPartition, OffsetAndMetadata>) {
         commitFeil?.let { throw it }
         super.commitSync(offsets)
+        commits += offsets.entries.associate { (tp, offset) -> tp.partition() to offset.offset() }
     }
 }

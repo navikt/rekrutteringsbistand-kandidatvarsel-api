@@ -247,14 +247,35 @@ private fun ConsumerRecords<String, String>.nesteOffsets(): Map<TopicPartition, 
 /**
  * Flytter posisjonen tilbake til første melding i batchen, i partisjonene vi fortsatt har.
  * Feil herfra legges til [feil], så den opprinnelige feilen ikke går tapt.
+ *
+ * Lykkes ikke tilbakespolingen, står posisjonen etter batchen som feilet. Neste poll ville da
+ * levert senere meldinger og committet forbi oppdateringene som ble rullet tilbake. Derfor lukkes
+ * consumeren: senere poll kaster, ingenting committes, og partisjonene går til en annen pod som
+ * fortsetter fra siste committede offset. Med bare én pod står køen stille til podden restartes.
  */
 private fun Consumer<String, String>.spolTilbake(records: ConsumerRecords<String, String>, feil: Exception) {
-    val tildelte = assignment()
-    records.partitions().filter { it in tildelte }.forEach { partisjon ->
+    var spoltTilbake = true
+    try {
+        val tildelte = assignment()
+        records.partitions().filter { it in tildelte }.forEach { partisjon ->
+            try {
+                seek(partisjon, records.records(partisjon).first().offset())
+            } catch (seekFeil: Exception) {
+                feil.addSuppressed(seekFeil)
+                spoltTilbake = false
+            }
+        }
+    } catch (assignmentFeil: Exception) {
+        feil.addSuppressed(assignmentFeil)
+        spoltTilbake = false
+    }
+
+    if (!spoltTilbake) {
+        log.error("Klarte ikke å spole tilbake consumeren for Min side-hendelser. Lukker den, så ingen senere batch committes forbi meldinger som ikke er behandlet.")
         try {
-            seek(partisjon, records.records(partisjon).first().offset())
-        } catch (seekFeil: Exception) {
-            feil.addSuppressed(seekFeil)
+            close()
+        } catch (lukkeFeil: Exception) {
+            feil.addSuppressed(lukkeFeil)
         }
     }
 }
