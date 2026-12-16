@@ -1,0 +1,71 @@
+version: 2
+registries:
+  nav-speil:
+    type: maven-repository
+    url: https://github-package-registry-mirror.gc.nav.no/cached/maven-release
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    registries:
+      - nav-speil
+    schedule:
+      interval: "daily"
+      time: "01:30"
+      timezone: "Europe/Oslo"
+    cooldown:
+      default-days: 3
+      exclude:
+        - "no.nav*"
+    open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: "io.opentelemetry.instrumentation:opentelemetry-logback-mdc-1.0"
+    labels:
+      - "dependencies"
+      - "gradle"
+    pull-request-branch-name:
+      max-length: 60
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      minor-og-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "01:00"
+      timezone: "Europe/Oslo"
+    cooldown:
+      default-days: 3
+      exclude:
+        - "navikt/*"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      minor-og-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"

@@ -7,12 +7,15 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.LoggingEvent
 import ch.qos.logback.classic.util.LogbackMDCAdapter
 import ch.qos.logback.core.ConsoleAppender
+import ch.qos.logback.core.UnsynchronizedAppenderBase
 import ch.qos.logback.core.spi.AppenderAttachable
+import ch.qos.logback.core.spi.FilterReply
 import ch.qos.logback.core.status.Status
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
+import org.slf4j.MarkerFactory
 import java.io.File
 
 /**
@@ -57,7 +60,7 @@ class LogbackKonfigurasjonTest {
     @Suppress("UNCHECKED_CAST")
     private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> {
         val otel = context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana-OTEL")
-            as AppenderAttachable<ILoggingEvent>
+                as AppenderAttachable<ILoggingEvent>
         return otel.getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
     }
 
@@ -67,7 +70,7 @@ class LogbackKonfigurasjonTest {
             // team-logs finnes bare i Nais, så referansen fra team-logs-OTEL gir en forventet advarsel
             assertThat(advarslerOgFeil(context)).containsExactly(
                 "Appender named [team-logs] could not be found. Skipping attachment to " +
-                    "io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender[team-logs-OTEL]."
+                        "io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender[team-logs-OTEL]."
             )
             assertThat(konsollAppender(context).isStarted).isTrue
             assertThat(context.exists("AuditLogger")).isNull()
@@ -90,6 +93,42 @@ class LogbackKonfigurasjonTest {
             assertThat(auditLogger).isNotNull
             assertThat(auditLogger!!.isAdditive).isFalse
             assertThat(auditLogger.getAppender("AuditLogger")).isNotNull
+        }
+    }
+
+    @Test
+    fun `i Nais går TEAM_LOGS-hendelser bare til team-logs og andre hendelser bare til konsoll`() {
+        medKonfig(naisEgenskaper) { context ->
+            val konsoll = konsollAppender(context)
+
+            @Suppress("UNCHECKED_CAST")
+            val teamLogs: UnsynchronizedAppenderBase<ILoggingEvent> =
+                (context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs-OTEL") as AppenderAttachable<ILoggingEvent>)
+                    .getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+
+            val logger = context.getLogger("no.nav.toi.test")
+            val medMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "hemmelig", null, null)
+                .apply { addMarker(MarkerFactory.getMarker("TEAM_LOGS")) }
+            val utenMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "åpen", null, null)
+
+            assertThat(konsoll.getFilterChainDecision(medMarkør)).isEqualTo(FilterReply.DENY)
+            assertThat(teamLogs.getFilterChainDecision(medMarkør)).isEqualTo(FilterReply.ACCEPT)
+            assertThat(konsoll.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.ACCEPT)
+            assertThat(teamLogs.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.DENY)
+        }
+    }
+
+    @Test
+    fun `prod-oppsettet slår ikke på TRACE eller DEBUG for noen Kafka-logger, fordi Kafka da kan logge nøkkelen (fødselsnummer)`() {
+        listOf(emptyMap(), naisEgenskaper).forEach { egenskaper ->
+            medKonfig(egenskaper) { context ->
+                // KafkaProducer logger hele recorden, med nøkkel, på TRACE
+                val kafkaLoggere = listOf("org.apache.kafka", "org.apache.kafka.clients.producer.KafkaProducer") +
+                        context.loggerList.map { it.name }.filter { it.startsWith("org.apache.kafka.") }
+                kafkaLoggere.forEach { navn ->
+                    assertThat(context.getLogger(navn).isDebugEnabled).describedAs(navn).isFalse
+                }
+            }
         }
     }
 

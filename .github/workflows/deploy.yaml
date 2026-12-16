@@ -1,9 +1,13 @@
 name: Build and deploy
-on: [ push, workflow_dispatch ]
+on:
+  push:
+    branches-ignore:
+      - 'dependabot/**'
+  workflow_dispatch:
 
 jobs:
   call-build-and-deploy:
-    uses: navikt/toi-github-actions-workflows/.github/workflows/build-and-deploy.yaml@v17
+    uses: navikt/toi-github-actions-workflows/.github/workflows/build-and-deploy.yaml@v20
     with:
       java-version: '25'
       deploy-to-dev-if-branch-name-is: 'kafka-feil-i-feilhaandtering'

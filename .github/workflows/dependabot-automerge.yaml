@@ -1,0 +1,21 @@
+name: Dependabot automerge
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions: { }
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dependabot-automerge:
+    uses: navikt/toi-github-actions-workflows/.github/workflows/dependabot-automerge-gradle.yaml@13396a3b4d9ccf0de8150b10c8b912b09cad5030 # v20
+    with:
+      java-version: '25'
+      deploy-workflow-filnavn: deploy.yaml
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
