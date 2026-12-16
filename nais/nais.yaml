@@ -15,6 +15,18 @@ spec:
     path: /internal/alive
   readiness:
     path: /internal/ready
+  replicas:
+    min: {{ replicas.min }}
+    max: {{ replicas.max }}
+    scalingStrategy:
+      cpu:
+        thresholdPercentage: {{ replicas.cpuThresholdPercentage }}
+  resources:
+    requests:
+      cpu: {{ resources.requests.cpu }}
+      memory: {{ resources.requests.memory }}
+    limits:
+      memory: {{ resources.limits.memory }}
   azure:
     application:
       enabled: true

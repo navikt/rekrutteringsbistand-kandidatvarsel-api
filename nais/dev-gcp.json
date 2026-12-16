@@ -10,6 +10,20 @@
         "FAKEDINGS_OPENID_CONFIG_ISSUER": "https://fakedings.intern.dev.nav.no/fake/aad",
         "FAKEDINGS_APP_CLIENT_ID": "dev-gcp:toi:rekrutteringsbistand-kandidatvarsel-api"
     },
+    "replicas": {
+        "min": 1,
+        "max": 1,
+        "cpuThresholdPercentage": 80
+    },
+    "resources": {
+        "requests": {
+            "cpu": "50m",
+            "memory": "512Mi"
+        },
+        "limits": {
+            "memory": "640Mi"
+        }
+    },
     "dbTier": "db-f1-micro",
     "gcp_db_point_in_time_recovery": false,
     "gcp_db_query_string_length": 1024,
