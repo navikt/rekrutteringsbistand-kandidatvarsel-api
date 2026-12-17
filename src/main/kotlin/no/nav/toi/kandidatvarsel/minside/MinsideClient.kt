@@ -209,6 +209,15 @@ data class EksternVarselFeilet(
 private val minsideObjectMapper = jacksonObjectMapper()
 
 /**
+ * Kastes når consumeren er lukket fordi en batch som feilet, ikke kunne spoles tilbake.
+ * Consumeren kan ikke brukes igjen, så appen må restartes. Se `/internal/ready` og `/internal/alive`.
+ */
+class MinsideConsumerErLukket(feil: Exception) : RuntimeException(
+    "Consumeren for Min side-hendelser er lukket fordi tilbakespolingen feilet. Appen må restartes.",
+    feil,
+)
+
+/**
  * Henter neste batch med hendelser fra Min side og gir [body] hendelsene om varsler som
  * denne appen har bestilt. [denneAppen] er produsentverdiene appen bestiller varsler med.
  *
@@ -231,7 +240,7 @@ fun Consumer<String, String>.pollOppdateringer(
         val oppdateringer = records.mapNotNull { it.tilOppdateringForDenneAppen(denneAppen) }
         body(oppdateringer)
     } catch (e: Exception) {
-        spolTilbake(records, e)
+        if (!spolTilbake(records, e)) throw MinsideConsumerErLukket(e)
         throw e
     }
 
@@ -245,15 +254,19 @@ private fun ConsumerRecords<String, String>.nesteOffsets(): Map<TopicPartition, 
     partitions().associateWith { partisjon -> OffsetAndMetadata(records(partisjon).last().offset() + 1) }
 
 /**
- * Flytter posisjonen tilbake til første melding i batchen, i partisjonene vi fortsatt har.
- * Feil herfra legges til [feil], så den opprinnelige feilen ikke går tapt.
+ * Flytter posisjonen tilbake til første melding i batchen, i partisjonene vi fortsatt har,
+ * og returnerer om det lyktes. Feil herfra legges til [feil], så den opprinnelige feilen ikke går tapt.
  *
  * Lykkes ikke tilbakespolingen, står posisjonen etter batchen som feilet. Neste poll ville da
  * levert senere meldinger og committet forbi oppdateringene som ble rullet tilbake. Derfor lukkes
- * consumeren: senere poll kaster, ingenting committes, og partisjonene går til en annen pod som
- * fortsetter fra siste committede offset. Med bare én pod står køen stille til podden restartes.
+ * consumeren, slik at senere poll kaster og ingenting committes. Kalleren kaster
+ * [MinsideConsumerErLukket], og appen svarer da 503 på `/internal/ready` og `/internal/alive`, slik at podden restartes
+ * og en ny consumer fortsetter fra siste committede offset.
+ *
+ * Tilfellet er svært sjeldent: `seek` kaster bare for en lukket consumer, en partisjon som ikke er
+ * tildelt (vi filtrerer på [Consumer.assignment]), negativ offset eller samtidig bruk fra flere tråder.
  */
-private fun Consumer<String, String>.spolTilbake(records: ConsumerRecords<String, String>, feil: Exception) {
+private fun Consumer<String, String>.spolTilbake(records: ConsumerRecords<String, String>, feil: Exception): Boolean {
     var spoltTilbake = true
     try {
         val tildelte = assignment()
@@ -278,6 +291,7 @@ private fun Consumer<String, String>.spolTilbake(records: ConsumerRecords<String
             feil.addSuppressed(lukkeFeil)
         }
     }
+    return spoltTilbake
 }
 
 /**

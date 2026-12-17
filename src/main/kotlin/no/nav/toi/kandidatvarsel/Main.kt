@@ -80,15 +80,24 @@ fun startOppApplikasjon(
         }
     }
 
+    // Blir false hvis consumeren for Min side-hendelser er lukket fordi en batch ikke kunne spoles
+    // tilbake. Da svarer /internal/ready og /internal/alive med 503, og Kubernetes restarter podden.
+    val minsideOppdateringVirker = AtomicBoolean(true)
     val minsideOppdateringThread = backgroundThread("minside-oppdatering", avsluttSignal) {
-        sjekkVarselOppdateringer(dataSource, minsideOppdateringConsumer, kafkaRapid)
+        try {
+            sjekkVarselOppdateringer(dataSource, minsideOppdateringConsumer, kafkaRapid)
+        } catch (e: MinsideConsumerErLukket) {
+            minsideOppdateringVirker.set(false)
+            throw e
+        }
     }
 
     val javalin = startJavalin(
         azureAdConfig = AzureAdConfig.nais(),
         dataSource = dataSource,
         migrateResult = migreringsResultat,
-        isRapidRunning = kafkaRapid::isRunning
+        isRapidRunning = kafkaRapid::isRunning,
+        isMinsideOppdateringRunning = minsideOppdateringVirker::get,
     )
 
     registrerRapidsLyttere(kafkaRapid, dataSource)

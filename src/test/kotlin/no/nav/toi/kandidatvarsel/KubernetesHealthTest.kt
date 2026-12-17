@@ -1,41 +1,60 @@
 package no.nav.toi.kandidatvarsel
 
-import org.junit.jupiter.api.*
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class KubernetesHealthTest {
     private val app = LocalApp()
-    @BeforeEach fun beforeEach() = app.prepare()
-    @AfterAll fun afterAll() = app.close()
-
-    private val timeout = 10.seconds
-    private val retryInterval = 100.milliseconds
-    private val attemptLimit = (timeout / retryInterval).toInt()
+    @BeforeEach
+    fun beforeEach() = app.prepare()
+    @AfterAll
+    fun afterAll() = app.close()
 
     @Test
     fun aliveDuringFlywayMigration() {
         app.migrateResult.set(null)
 
-        app.get("/internal/alive").response().also { (_, response, _) ->
-            Assertions.assertEquals(200, response.statusCode())
+        app.get("/internal/alive").response().also { [_, response, _] ->
+            assertEquals(200, response.statusCode())
         }
     }
 
     @Test
     fun aliveAfterSuccessfulFlywayMigration() {
         app.migrateResult.get().success = true
-        app.get("/internal/alive").response().also { (_, response, _) ->
-            Assertions.assertEquals(200, response.statusCode())
+        app.get("/internal/alive").response().also { [_, response, _] ->
+            assertEquals(200, response.statusCode())
         }
     }
 
     @Test
     fun notAliveAfterFailingFlywayMigration() {
         app.migrateResult.get().success = false
-        app.get("/internal/alive").response().also { (_, response, _) ->
-            Assertions.assertEquals(503, response.statusCode())
+        app.get("/internal/alive").response().also { [_, response, _] ->
+            assertEquals(503, response.statusCode())
+        }
+    }
+
+    @Test
+    fun notAliveWhenMinsideOppdateringHasStopped() {
+        app.migrateResult.get().success = true
+        app.minsideOppdateringVirker.set(false)
+        app.get("/internal/alive").response().also { [_, response, _] ->
+            assertEquals(503, response.statusCode())
+        }
+    }
+
+    @Test
+    fun notReadyWhenMinsideOppdateringHasStopped() {
+        // Samme konvensjon som for rapiden: ready betyr at alt i appen kjører.
+        app.migrateResult.get().success = true
+        app.minsideOppdateringVirker.set(false)
+        app.get("/internal/ready").response().also { [_, response, _] ->
+            assertEquals(503, response.statusCode())
         }
     }
 
@@ -43,37 +62,37 @@ class KubernetesHealthTest {
     fun notReadyDuringFlywayMigration() {
         app.migrateResult.set(null)
 
-        app.get("/internal/ready").response().also { (_, response, _) ->
-            Assertions.assertEquals(503, response.statusCode())
+        app.get("/internal/ready").response().also { [_, response, _] ->
+            assertEquals(503, response.statusCode())
         }
     }
 
     @Test
     fun readyAfterSuccessfulFlywayMigration() {
         app.migrateResult.get().success = true
-        app.get("/internal/ready").response().also { (_, response, _) ->
-            Assertions.assertEquals(200, response.statusCode())
+        app.get("/internal/ready").response().also { [_, response, _] ->
+            assertEquals(200, response.statusCode())
         }
     }
 
     @Test
     fun notReadyAfterFailingFlywayMigration() {
         app.migrateResult.get().success = false
-        app.get("/internal/ready").response().also { (_, response, _) ->
-            Assertions.assertEquals(503, response.statusCode())
+        app.get("/internal/ready").response().also { [_, response, _] ->
+            assertEquals(503, response.statusCode())
         }
     }
 
     @Test
-    fun eventuallyReady() {
-        var statusCode = 0
+    fun becomesReadyWhenFlywayMigrationSucceeds() {
+        val successfulMigration = app.migrateResult.getAndSet(null)
 
-        for (attempt in 0 .. attemptLimit) {
-            statusCode = app.get("/internal/ready").response().second.statusCode()
-            if (statusCode == 200) break
-            Thread.sleep(retryInterval.inWholeMilliseconds)
-        }
+        val statusBeforeMigrationCompletes = app.get("/internal/ready").response().second.statusCode()
+        assertEquals(503, statusBeforeMigrationCompletes)
 
-        Assertions.assertEquals(statusCode, 200)
+        app.migrateResult.set(successfulMigration)
+
+        val statusAfterMigrationSucceeds = app.get("/internal/ready").response().second.statusCode()
+        assertEquals(200, statusAfterMigrationSucceeds)
     }
 }

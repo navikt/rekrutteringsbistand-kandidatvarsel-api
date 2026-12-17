@@ -1,5 +1,6 @@
 package no.nav.toi.kandidatvarsel
 
+import no.nav.toi.kandidatvarsel.minside.MinsideConsumerErLukket
 import no.nav.toi.kandidatvarsel.minside.MinsideProdusent
 import no.nav.toi.kandidatvarsel.minside.OPPDATERING_TOPIC
 import no.nav.toi.kandidatvarsel.minside.VarselOppdatering
@@ -236,6 +237,8 @@ class VarselOppdateringRetryTest {
                 throw RuntimeException("databasen er nede")
             }
         }
+            .isInstanceOf(MinsideConsumerErLukket::class.java)
+            .cause()
             .hasMessage("databasen er nede")
             .satisfies({ assertThat(it.suppressed).containsExactly(seekFeil) })
     }
@@ -252,7 +255,7 @@ class VarselOppdateringRetryTest {
                 consumer.seekFeil = IllegalStateException("seek feilet")
                 throw RuntimeException("databasen er nede")
             }
-        }.hasMessage("databasen er nede")
+        }.isInstanceOf(MinsideConsumerErLukket::class.java).cause().hasMessage("databasen er nede")
         consumer.seekFeil = null
         assertThat(consumer.closed()).isTrue()
 
