@@ -21,6 +21,7 @@ spec:
     scalingStrategy:
       cpu:
         thresholdPercentage: {{ replicas.cpuThresholdPercentage }}
+      scaleUpStabilizationWindowSeconds: 300
   resources:
     requests:
       cpu: {{ resources.requests.cpu }}
