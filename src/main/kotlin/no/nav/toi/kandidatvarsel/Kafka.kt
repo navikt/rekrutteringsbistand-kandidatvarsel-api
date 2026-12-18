@@ -35,15 +35,20 @@ class KafkaConfig(
     }
 }
 
-fun KafkaConfig.minsideOppdateringsConsumer(): KafkaConsumer<String, String> {
-    val config = this.asKafkaProperties + mapOf(
-        "group.id" to "rekrutteringsbistand-kandidatvarsel-0",
-        "enable.auto.commit" to "false"
-    )
-    return KafkaConsumer(config, StringDeserializer(), StringDeserializer()).apply {
+fun KafkaConfig.minsideOppdateringsConsumer(): KafkaConsumer<String, String> =
+    KafkaConsumer(minsideOppdateringsConsumerConfig(), StringDeserializer(), StringDeserializer()).apply {
         subscribe(listOf(OPPDATERING_TOPIC))
     }
-}
+
+internal fun KafkaConfig.minsideOppdateringsConsumerConfig(): Map<String, String> =
+    this.asKafkaProperties + mapOf(
+        "group.id" to "rekrutteringsbistand-kandidatvarsel-0",
+        "enable.auto.commit" to "false",
+        // Kafkas standard er "latest". Mangler en partisjon committed offset (ny gruppe, utløpt offset
+        // eller ny partisjon), ville meldinger som ikke er behandlet, blitt hoppet over etter restart.
+        // Vi leser heller på nytt og godtar duplikater enn å miste oppdateringer.
+        "auto.offset.reset" to "earliest",
+    )
 
 fun KafkaConfig.minsideBestillingsProducer(): KafkaProducer<String, String> {
     val config = this.asKafkaProperties

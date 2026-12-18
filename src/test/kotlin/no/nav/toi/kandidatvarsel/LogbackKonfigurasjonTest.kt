@@ -60,7 +60,7 @@ class LogbackKonfigurasjonTest {
     @Suppress("UNCHECKED_CAST")
     private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> {
         val otel = context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana-OTEL")
-            as AppenderAttachable<ILoggingEvent>
+                as AppenderAttachable<ILoggingEvent>
         return otel.getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
     }
 
@@ -70,7 +70,7 @@ class LogbackKonfigurasjonTest {
             // team-logs finnes bare i Nais, så referansen fra team-logs-OTEL gir en forventet advarsel
             assertThat(advarslerOgFeil(context)).containsExactly(
                 "Appender named [team-logs] could not be found. Skipping attachment to " +
-                    "io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender[team-logs-OTEL]."
+                        "io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender[team-logs-OTEL]."
             )
             assertThat(konsollAppender(context).isStarted).isTrue
             assertThat(context.exists("AuditLogger")).isNull()
@@ -100,8 +100,12 @@ class LogbackKonfigurasjonTest {
     fun `i Nais går TEAM_LOGS-hendelser bare til team-logs og andre hendelser bare til konsoll`() {
         medKonfig(naisEgenskaper) { context ->
             val konsoll = konsollAppender(context)
-            val teamLogs = (context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs-OTEL") as AppenderAttachable<ILoggingEvent>)
-                .getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+
+            @Suppress("UNCHECKED_CAST")
+            val teamLogs: UnsynchronizedAppenderBase<ILoggingEvent> =
+                (context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs-OTEL") as AppenderAttachable<ILoggingEvent>)
+                    .getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+
             val logger = context.getLogger("no.nav.toi.test")
             val medMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "hemmelig", null, null)
                 .apply { addMarker(MarkerFactory.getMarker("TEAM_LOGS")) }
@@ -120,7 +124,7 @@ class LogbackKonfigurasjonTest {
             medKonfig(egenskaper) { context ->
                 // KafkaProducer logger hele recorden, med nøkkel, på TRACE
                 val kafkaLoggere = listOf("org.apache.kafka", "org.apache.kafka.clients.producer.KafkaProducer") +
-                    context.loggerList.map { it.name }.filter { it.startsWith("org.apache.kafka.") }
+                        context.loggerList.map { it.name }.filter { it.startsWith("org.apache.kafka.") }
                 kafkaLoggere.forEach { navn ->
                     assertThat(context.getLogger(navn).isDebugEnabled).describedAs(navn).isFalse
                 }
