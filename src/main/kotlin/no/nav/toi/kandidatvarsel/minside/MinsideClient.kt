@@ -333,11 +333,12 @@ private enum class VarselProdusent { DENNE_APPEN, ANNEN_APP, UKJENT }
  * Varselet er fra en annen app hvis `namespace` eller `appnavn` har en annen verdi enn denne appens.
  * Det er denne appens bare hvis begge feltene har denne appens verdier. Mangler et felt (eller er
  * tomt/blankt), og det andre ikke skiller varselet fra denne appens, vet vi ikke hvilken app som
- * produserte det.
+ * produserte det. Mellomrom foran og bak verdiene ignoreres, slik at de ikke gjør denne appens
+ * varsel til en annen apps varsel som hoppes over.
  */
 private fun produsentAv(hendelse: JsonNode, denneAppen: MinsideProdusent): VarselProdusent {
-    val namespace = hendelse.get("namespace")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
-    val appnavn = hendelse.get("appnavn")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
+    val namespace = hendelse.tekstfelt("namespace")
+    val appnavn = hendelse.tekstfelt("appnavn")
 
     return when {
         namespace != null && namespace != denneAppen.namespace -> VarselProdusent.ANNEN_APP
@@ -346,6 +347,10 @@ private fun produsentAv(hendelse: JsonNode, denneAppen: MinsideProdusent): Varse
         else -> VarselProdusent.DENNE_APPEN
     }
 }
+
+/** Tekstverdien i [navn] uten mellomrom foran og bak, eller `null` hvis feltet mangler, ikke er tekst eller er blankt. */
+private fun JsonNode.tekstfelt(navn: String): String? =
+    get(navn)?.takeIf { it.isString }?.asString()?.trim()?.takeIf { it.isNotEmpty() }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 private data class VarselOppdateringDto(
@@ -356,7 +361,13 @@ private data class VarselOppdateringDto(
     val kanal: String? = null,
     val feilmelding: String? = null,
 ) {
-    fun asDomain(partitionOffset: String): VarselOppdatering = when (eventName) {
+    fun asDomain(partitionOffset: String): VarselOppdatering {
+        // En blank varselId matcher ingen av denne appens varsler, og oppdateringen ville gått tapt uten feil.
+        check(varselId.isNotBlank()) { "Hendelse for denne appens varsel mangler varselId" }
+        return tilDomene(partitionOffset)
+    }
+
+    private fun tilDomene(partitionOffset: String): VarselOppdatering = when (eventName) {
         "opprettet" -> StatusOppdatering(varselId, partitionOffset, MinsideStatus.OPPRETTET)
         "inaktivert" -> StatusOppdatering(varselId, partitionOffset, MinsideStatus.INAKTIVERT)
         "slettet" -> StatusOppdatering(varselId, partitionOffset, MinsideStatus.SLETTET)

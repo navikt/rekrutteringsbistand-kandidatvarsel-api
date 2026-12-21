@@ -60,7 +60,9 @@ fun sjekkVarselOppdateringer(
 
             oppdateringer.forEach { oppdatering ->
                 val varsel = varsler[oppdatering.varselId]
-                if (varsel != null) {
+                if (varsel == null) {
+                    log.warn("Fant ikke varsel ${oppdatering.varselId} for hendelse fra Min side på ${oppdatering.partitionOffset}. Oppdateringen ignoreres.")
+                } else {
 
                     val oppdatertVarsel = varsel.oppdaterFra(oppdatering)
                     oppdatertVarsel.save(tx)

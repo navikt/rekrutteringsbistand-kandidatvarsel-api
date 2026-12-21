@@ -325,6 +325,26 @@ class VarselOppdateringRetryTest {
         assertKøenStopper(hendelse(eventName = "eksternStatusOppdatert", "status" to "feilet"))
 
     @Test
+    fun `hendelse for denne appens varsel med tom varselId stopper køen`() =
+        assertKøenStopper(hendelse(eventName = "opprettet", "varselId" to ""))
+
+    @Test
+    fun `hendelse for denne appens varsel med blank varselId stopper køen`() =
+        assertKøenStopper(hendelse(eventName = "opprettet", "varselId" to "   "))
+
+    @Test
+    fun `hendelse for denne appens varsel uten varselId stopper køen`() =
+        assertKøenStopper("""{"@event_name":"opprettet","namespace":"${denneAppen.namespace}","appnavn":"${denneAppen.appnavn}"}""")
+
+    @Test
+    fun `hendelse for en annen apps varsel med tom varselId hoppes over`() {
+        val consumer = KafkaLogg().apply { leggTil(verdi = hendelse(eventName = "opprettet", "varselId" to "", namespace = "team-test")) }
+
+        assertThat(consumer.pollOgSamle()).isEmpty()
+        assertThat(consumer.committedOffset()).isEqualTo(1)
+    }
+
+    @Test
     fun `melding som ikke er gyldig JSON stopper køen`() =
         assertKøenStopper("""{"namespace":"team-test",""")
 
@@ -370,6 +390,29 @@ class VarselOppdateringRetryTest {
 
         assertThat(consumer.pollOgSamle()).isEmpty()
         assertThat(consumer.committedOffset()).isEqualTo(1)
+    }
+
+    @Test
+    fun `mellomrom rundt denne appens produsentverdier hopper ikke over varselet`() {
+        val consumer = KafkaLogg().apply {
+            leggTil(verdi = hendelse(namespace = " ${denneAppen.namespace} "))
+            leggTil(verdi = hendelse(appnavn = "${denneAppen.appnavn}  "))
+            leggTil(verdi = hendelse(namespace = "  ${denneAppen.namespace}", appnavn = " ${denneAppen.appnavn}"))
+        }
+
+        assertThat(consumer.pollOgSamle()).containsExactly("$P0:0", "$P0:1", "$P0:2")
+        assertThat(consumer.committedOffset()).isEqualTo(3)
+    }
+
+    @Test
+    fun `mellomrom rundt en annen apps produsentverdier hopper fortsatt over varselet`() {
+        val consumer = KafkaLogg().apply {
+            leggTil(verdi = hendelse(eventName = "ukjentHendelse", namespace = " team-test "))
+            leggTil(verdi = hendelse(eventName = "ukjentHendelse", appnavn = " annen-app "))
+        }
+
+        assertThat(consumer.pollOgSamle()).isEmpty()
+        assertThat(consumer.committedOffset()).isEqualTo(2)
     }
 
     /** En melding som stopper køen, skal ikke kalle behandlingen, oppgi partition:offset i feilen, ikke committes og leveres på nytt ved hver poll. */
