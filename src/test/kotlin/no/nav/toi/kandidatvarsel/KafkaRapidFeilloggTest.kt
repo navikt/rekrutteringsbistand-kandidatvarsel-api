@@ -33,7 +33,7 @@ import java.util.Properties
 @Isolated
 class KafkaRapidFeilloggTest {
 
-    private val fnr = "12345678910"
+    private val fnr = "00000000001"
     private val kafkaRapidLogger = "com.github.navikt.tbd_libs.rapids_and_rivers.KafkaRapid"
 
     private val kafkaUtenBroker = object : Config {
