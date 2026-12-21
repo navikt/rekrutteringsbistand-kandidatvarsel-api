@@ -23,7 +23,7 @@ val springJdbcVersion = "7.1.0"
 val postgresqlVersion = "42.7.14"
 val flywayVersion = "13.14.0"
 val opentelemetryLogbackMdcVersion = "2.33.1-alpha"
-val tbdLibsVersion = "20261029.1843"
+val tbdLibsVersion = "20261213.0952"
 
 val junitVersion = "6.1.3"
 val assertjVersion = "3.27.7"
