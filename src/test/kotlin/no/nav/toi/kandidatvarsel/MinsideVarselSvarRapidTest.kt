@@ -2,6 +2,13 @@ package no.nav.toi.kandidatvarsel
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import com.github.navikt.tbd_libs.rapids_and_rivers_api.FailedMessage
+import com.github.navikt.tbd_libs.rapids_and_rivers_api.OutgoingMessage
+import com.github.navikt.tbd_libs.rapids_and_rivers_api.RapidsConnection
+import com.github.navikt.tbd_libs.rapids_and_rivers_api.SentMessage
+import no.nav.toi.kandidatvarsel.minside.EksternStatus
+import no.nav.toi.kandidatvarsel.minside.OPPDATERING_TOPIC
+import org.apache.kafka.common.TopicPartition
 import no.nav.toi.kandidatvarsel.minside.MinsideVarsel.Companion.create
 import no.nav.toi.kandidatvarsel.minside.sjekkVarselOppdateringer
 import no.nav.toi.kandidatvarsel.minside.KandidatInvitertTreff
@@ -414,4 +421,51 @@ class MinsideVarselSvarRapidTest {
         assertEquals("SENDT", packet["eksternStatus"])
         assertEquals("EPOST", packet["eksternKanal"])
     }
+
+    @Test
+    fun `feilet publisering på rapid ruller tilbake oppdateringen og hindrer commit`() {
+        val varselId = UUID.randomUUID().toString()
+        app.dataSource.transaction { tx ->
+            create(
+                mal = KandidatInvitertTreff,
+                avsenderReferanseId = rekrutteringstreffId,
+                mottakerFnr = fnr,
+                avsenderNavident = navident,
+                varselId = varselId
+            ).insert(tx)
+        }
+
+        minside.eksterntVarselSendt(varselId, "SMS")
+        assertThrows(IllegalStateException::class.java) {
+            sjekkVarselOppdateringer(app.dataSource, minside.consumer, RapidSomIkkeFårPublisert())
+        }
+
+        val varsel = app.dataSource.transaction { tx -> finnFraVarselId(tx, varselId) }!!
+        assertNotEquals(EksternStatus.SENDT, varsel.eksternStatus, "Oppdateringen skal være rullet tilbake")
+        val partisjon = TopicPartition(OPPDATERING_TOPIC, 0)
+        assertNull(minside.consumer.committed(setOf(partisjon))[partisjon], "Offset skal ikke være committet")
+    }
+}
+
+/**
+ * Oppfører seg som KafkaRapid når Kafka ikke tar imot meldingen: publish kaster ikke,
+ * men publish(List) returnerer meldingen som feilet. publish(key, message) ignorerer resultatet.
+ */
+private class RapidSomIkkeFårPublisert : RapidsConnection() {
+    override fun publish(message: String) {
+        publish(listOf(OutgoingMessage(message)))
+    }
+
+    override fun publish(key: String, message: String) {
+        publish(listOf(OutgoingMessage(message, key)))
+    }
+
+    override fun publish(messages: List<OutgoingMessage>): Pair<List<SentMessage>, List<FailedMessage>> =
+        emptyList<SentMessage>() to messages.mapIndexed { index, melding ->
+            FailedMessage(index, melding, RuntimeException("Kafka svarte ikke"))
+        }
+
+    override fun rapidName() = "rapid-som-ikke-faar-publisert"
+    override fun start() {}
+    override fun stop() {}
 }

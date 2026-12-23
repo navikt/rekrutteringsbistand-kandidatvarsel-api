@@ -101,7 +101,7 @@ class KafkaRapidFeilloggTest {
             context.getLogger(kafkaRapidLogger)
                 .error("failed to produce message index=0 of 1, key=$nøkkel: {}", feil.message, feil)
 
-            val (teamLogs, åpenLogg) = appender.list.partition { it.erTeamLogs() }
+            val [teamLogs, åpenLogg] = appender.list.partition { it.erTeamLogs() }
             assertThat(teamLogs).singleElement().satisfies({
                 assertThat(it.formattedMessage).startsWith("failed to produce message index=0 of 1, key=").contains("HEMMELIG")
                 if ("{}" !in nøkkel) assertThat(it.formattedMessage).endsWith(": null")

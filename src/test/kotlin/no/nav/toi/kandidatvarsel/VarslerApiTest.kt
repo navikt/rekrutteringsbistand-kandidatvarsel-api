@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.nimbusds.jwt.SignedJWT
 import no.nav.toi.kandidatvarsel.minside.bestillVarsel
+import no.nav.toi.kandidatvarsel.minside.minsideProdusent
 import no.nav.toi.kandidatvarsel.minside.sjekkVarselOppdateringer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -250,6 +251,9 @@ class VarslerApiTest {
                 assertEquals("beskjed", it["type"].asText())
                 assertEquals("https://vis-stilling.intern.dev.nav.no/arbeid/stilling/$stillingId1", it["link"].asText())
                 assertEquals("substantial", it["sensitivitet"].asText())
+                // Hendelsene fra Min side filtreres på disse verdiene, se pollOppdateringer.
+                assertEquals(minsideProdusent().namespace, it["produsent"]["namespace"].asText())
+                assertEquals(minsideProdusent().appnavn, it["produsent"]["appnavn"].asText())
             }
         }
 

@@ -11,7 +11,8 @@ import javax.sql.DataSource
 fun JavalinDefaultRoutingApi.handleHealth(
     dataSource: DataSource,
     migrationResult: AtomicReference<MigrateResult>,
-    isRapidRunning: () -> Boolean
+    isRapidRunning: () -> Boolean,
+    isMinsideOppdateringRunning: () -> Boolean,
 ) {
     fun checks(checks: Map<String, () -> Boolean>) = Handler { ctx ->
         val checkOutcomes = checks.mapValues { it.value() }
@@ -23,11 +24,13 @@ fun JavalinDefaultRoutingApi.handleHealth(
         put("database") { dataSource.isReady() }
         put("migration") { migrationResult.get()?.success == true }
         put("rapid") { isRapidRunning() }
+        put("minsideOppdatering") { isMinsideOppdateringRunning() }
     }
 
     val isAliveChecks = buildMap {
         put("migration") { migrationResult.get()?.success != false }
         put("rapid") { isRapidRunning() }
+        put("minsideOppdatering") { isMinsideOppdateringRunning() }
     }
 
     get("/internal/ready", checks(isReadyChecks), UNPROTECTED)

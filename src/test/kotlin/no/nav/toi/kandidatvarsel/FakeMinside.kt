@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import no.nav.toi.kandidatvarsel.minside.OPPDATERING_TOPIC
+import no.nav.toi.kandidatvarsel.minside.minsideProdusent
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.MockConsumer
 import org.apache.kafka.clients.producer.MockProducer
@@ -77,6 +78,23 @@ class FakeMinside {
     )
 
 
+    /**
+     * Min side setter `namespace` og `appnavn` i hendelsene til produsenten fra bestillingen.
+     * Varsler som ikke er bestilt gjennom [producer], får appens egne produsentverdier.
+     */
+    private fun produsentFor(varselId: String): Map<String, String> {
+        val bestilling = producer.history().lastOrNull { it.key() == varselId }
+            ?.let { objectMapper.readValue<JsonNode>(it.value()) }
+        return if (bestilling != null) {
+            mapOf(
+                "namespace" to bestilling["produsent"]["namespace"].asText(),
+                "appnavn" to bestilling["produsent"]["appnavn"].asText(),
+            )
+        } else {
+            minsideProdusent().let { mapOf("namespace" to it.namespace, "appnavn" to it.appnavn) }
+        }
+    }
+
     private fun addRecord(varselId: String, eventName: String, hendelse: Map<String, Any> = emptyMap()) {
         consumer.addRecord(
             ConsumerRecord(
@@ -85,7 +103,7 @@ class FakeMinside {
                 consumerOffset++,
                 varselId,
                 objectMapper.writeValueAsString(
-                    hendelse + mapOf(
+                    hendelse + produsentFor(varselId) + mapOf(
                         "@event_name" to eventName,
                         "varselId" to varselId,
                         "varseltype" to "beskjed"

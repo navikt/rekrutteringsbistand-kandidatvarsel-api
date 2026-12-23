@@ -80,15 +80,23 @@ fun startOppApplikasjon(
         }
     }
 
-    val minsideOppdateringThread = backgroundThread("minside-oppdatering", avsluttSignal) {
-        sjekkVarselOppdateringer(dataSource, minsideOppdateringConsumer, kafkaRapid)
-    }
+    // Blir false hvis consumeren for Min side-hendelser er lukket fordi en batch ikke kunne spoles
+    // tilbake. Da svarer /internal/ready og /internal/alive med 503, og Kubernetes restarter podden.
+    val minsideOppdateringVirker = AtomicBoolean(true)
+    val minsideOppdateringThread = backgroundThread(
+        "minside-oppdatering",
+        avsluttSignal,
+        oppgave = stoppMinsideOppdateringNårConsumerErLukket(minsideOppdateringVirker) {
+            sjekkVarselOppdateringer(dataSource, minsideOppdateringConsumer, kafkaRapid)
+        },
+    )
 
     val javalin = startJavalin(
         azureAdConfig = AzureAdConfig.nais(),
         dataSource = dataSource,
         migrateResult = migreringsResultat,
-        isRapidRunning = kafkaRapid::isRunning
+        isRapidRunning = kafkaRapid::isRunning,
+        isMinsideOppdateringRunning = minsideOppdateringVirker::get,
     )
 
     registrerRapidsLyttere(kafkaRapid, dataSource)
@@ -173,6 +181,20 @@ private fun registrerShutdownHook(
         dataSource.close()
         log.info("Shutdownhook fullført")
     })
+}
+
+/**
+ * Kjører [oppgave] og setter [virker] til false hvis consumeren for Min side-hendelser er lukket.
+ * Feilen kastes videre. Flagget settes aldri tilbake: consumeren kan ikke brukes igjen, og
+ * `/internal/ready` og `/internal/alive` skal svare 503 til Kubernetes restarter podden.
+ */
+internal fun stoppMinsideOppdateringNårConsumerErLukket(virker: AtomicBoolean, oppgave: () -> Unit): () -> Unit = {
+    try {
+        oppgave()
+    } catch (e: MinsideConsumerErLukket) {
+        virker.set(false)
+        throw e
+    }
 }
 
 private fun backgroundThread(navn: String, avsluttSignal: AtomicBoolean, timeoutvarighet: Duration = 1.seconds, oppgave: () -> Unit): Thread =

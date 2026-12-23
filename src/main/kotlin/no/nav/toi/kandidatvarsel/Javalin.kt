@@ -18,6 +18,7 @@ fun startJavalin(
     dataSource: HikariDataSource,
     migrateResult: AtomicReference<MigrateResult>,
     isRapidRunning: () -> Boolean,
+    isMinsideOppdateringRunning: () -> Boolean,
     port: Int = 8080,
 ): Javalin = Javalin
     .create {
@@ -32,7 +33,7 @@ fun startJavalin(
 
         with(it.routes) {
             azureAdAuthentication(azureAdConfig)
-            handleHealth(dataSource, migrateResult, isRapidRunning)
+            handleHealth(dataSource, migrateResult, isRapidRunning, isMinsideOppdateringRunning)
             handleVarsler(dataSource)
             handleMeldingsmal()
 

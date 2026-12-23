@@ -16,6 +16,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.*
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 
@@ -74,13 +75,18 @@ class LocalApp() {
 
     val testRapid = TestRapid()
 
-    private var javalin = startJavalin(azureAdConfig, dataSource, migrateResult, { true }, port = 0)
+    val minsideOppdateringVirker = AtomicBoolean(true)
+
+    private var javalin = startJavalin(
+        azureAdConfig, dataSource, migrateResult, { true }, minsideOppdateringVirker::get, port = 0,
+    )
     private val httpClient = HttpClient.newBuilder().build()
     private val objectMapper = jacksonObjectMapper()
 
     fun prepare() {
         flyway.clean()
         migrateResult.set(dataSource.migrate())
+        minsideOppdateringVirker.set(true)
         testRapid.reset()
     }
 

@@ -1,5 +1,6 @@
 package no.nav.toi.kandidatvarsel
 
+import no.nav.toi.kandidatvarsel.minside.MinsideProdusent
 import no.nav.toi.kandidatvarsel.minside.OPPDATERING_TOPIC
 import no.nav.toi.kandidatvarsel.minside.pollOppdateringer
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -15,6 +16,9 @@ private const val PARTITION = 10
 private val topicPartition = TopicPartition(OPPDATERING_TOPIC, PARTITION)
 private val topicPartitionSet = setOf(topicPartition)
 
+/** Eksemplene under er hentet fra dokumentasjonen til Min side og har denne produsenten. */
+private val EKSEMPEL_PRODUSENT = MinsideProdusent(namespace = "team-test", appnavn = "demo-app")
+
 class VarselOppdateringClientTest {
     @Test
     fun `Konsumerer alle eksempelhendelser og commiter offset`() {
@@ -25,7 +29,7 @@ class VarselOppdateringClientTest {
         }
 
         var antallOppdateringer = 0
-        consumer.pollOppdateringer { oppdateringer ->
+        consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) { oppdateringer ->
             antallOppdateringer += oppdateringer.count()
         }
         assertEquals(hendelser.size, antallOppdateringer)
@@ -46,7 +50,7 @@ class VarselOppdateringClientTest {
         consumer.addRecord(4, varselId1, Eksempel.smsSendt(varselId1))
 
         val mottattPartitionOffsets = mutableListOf<String>()
-        consumer.pollOppdateringer { oppdateringer ->
+        consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) { oppdateringer ->
             oppdateringer.forEach { mottattPartitionOffsets.add(it.partitionOffset) }
         }
 
@@ -58,7 +62,7 @@ class VarselOppdateringClientTest {
         val consumer = createMockConsumer()
         consumer.addRecord(42, Eksempel.OPPRETTET)
 
-        consumer.pollOppdateringer { oppdateringer ->
+        consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) { oppdateringer ->
             val oppdatering = oppdateringer.first()
             assertEquals("$PARTITION:42", oppdatering.partitionOffset)
         }
@@ -70,7 +74,7 @@ class VarselOppdateringClientTest {
         consumer.addRecord(0, Eksempel.OPPRETTET)
 
         assertThrows<RuntimeException> {
-            consumer.pollOppdateringer {
+            consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) {
                 throw RuntimeException()
             }
         }
@@ -84,7 +88,7 @@ class VarselOppdateringClientTest {
 
         /* Første commit går greit */
         consumer.addRecord(0, Eksempel.OPPRETTET)
-        consumer.pollOppdateringer {
+        consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) {
             // do nothing
         }
         assertEquals(1, consumer.committed())
@@ -92,7 +96,7 @@ class VarselOppdateringClientTest {
         /* Andre poll feiler og commit er uendret. */
         consumer.addRecord(1, Eksempel.OPPRETTET)
         assertThrows<RuntimeException> {
-            consumer.pollOppdateringer {
+            consumer.pollOppdateringer(EKSEMPEL_PRODUSENT) {
                 throw RuntimeException()
             }
         }
