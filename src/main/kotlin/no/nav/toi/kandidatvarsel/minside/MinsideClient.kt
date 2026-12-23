@@ -9,10 +9,8 @@ import no.nav.toi.kandidatvarsel.noClassLogger
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.ConsumerRecords
-import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
-import org.apache.kafka.common.TopicPartition
 import tools.jackson.databind.JsonNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.ZoneId
@@ -246,12 +244,8 @@ fun Consumer<String, String>.pollOppdateringer(
 
     // Feiler commit, er behandlingen allerede fullført. Da spoler vi ikke tilbake, men lar Kafka
     // levere batchen på nytt fra siste committede offset. Det kan gi duplikater, men ikke tap.
-    commitSync(records.nesteOffsets())
+    commitSync(records.nextOffsets())
 }
-
-/** Hvor neste batch skal starte: siste offset + 1 i hver partisjon, også når siste melding ble hoppet over. */
-private fun ConsumerRecords<String, String>.nesteOffsets(): Map<TopicPartition, OffsetAndMetadata> =
-    partitions().associateWith { partisjon -> OffsetAndMetadata(records(partisjon).last().offset() + 1) }
 
 /**
  * Flytter posisjonen tilbake til første melding i batchen, i partisjonene vi fortsatt har,
