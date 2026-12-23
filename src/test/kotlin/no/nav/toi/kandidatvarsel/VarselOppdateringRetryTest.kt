@@ -15,6 +15,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.time.Duration
+import java.util.Optional
 import java.util.UUID
 
 /**
@@ -121,6 +122,30 @@ class VarselOppdateringRetryTest {
     }
 
     // Commit av offset
+
+    /**
+     * Hvis Kafka avkorter loggen ved et lederbytte, kan nye meldinger få samme offset som
+     * meldinger vi allerede har behandlet. Uten `leaderEpoch` kan consumeren da hoppe over
+     * nye varseloppdateringer ved omstart eller rebalansering.
+     *
+     * Testen sjekker at vi committer neste offset og `leaderEpoch` fra `poll()` uendret for
+     * hver partisjon, også når neste offset ikke er siste synlige offset pluss én.
+     */
+    @Test
+    fun `committer neste offset og leader epoch fra Kafka for hver partisjon`() {
+        // På P0 har Kafka lest en kontrollmelding på offset 1 som appen ikke får i batchen.
+        val nesteOffsets = mapOf(
+            TopicPartition(OPPDATERING_TOPIC, P0) to OffsetAndMetadata(2L, Optional.of(7), ""),
+            TopicPartition(OPPDATERING_TOPIC, P1) to OffsetAndMetadata(1L, Optional.of(9), ""),
+        )
+        val consumer = KafkaLogg(P0, P1, nesteOffsets = nesteOffsets).apply {
+            leggTil(partisjon = P0)
+            leggTil(partisjon = P1, verdi = null)
+        }
+
+        assertThat(consumer.pollOgSamle()).containsExactly("$P0:0")
+        assertThat(consumer.committed(nesteOffsets.keys)).isEqualTo(nesteOffsets)
+    }
 
     @Test
     fun `tom batch gir ingen commit og kaller ikke behandlingen`() {
@@ -474,7 +499,10 @@ private fun hendelse(
  * og hver poll leverer alle meldinger fra og med nåværende posisjon i hver tildelte partisjon.
  * [commitFeil] og [seekFeil] lar testene simulere feil fra Kafka.
  */
-private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer<String, String>("earliest") {
+private class KafkaLogg(
+    vararg partisjoner: Int = intArrayOf(P0),
+    private val nesteOffsets: Map<TopicPartition, OffsetAndMetadata> = emptyMap(),
+) : MockConsumer<String, String>("earliest") {
     private val logg = mutableMapOf<TopicPartition, MutableList<ConsumerRecord<String, String>>>()
     var commitFeil: RuntimeException? = null
     var seekFeil: RuntimeException? = null
@@ -513,7 +541,9 @@ private class KafkaLogg(vararg partisjoner: Int = intArrayOf(P0)) : MockConsumer
             .filterValues { it.isNotEmpty() }
         if (leverte.isEmpty()) return ConsumerRecords.empty()
 
-        val neste = leverte.mapValues { (_, meldinger) -> OffsetAndMetadata(meldinger.last().offset() + 1) }
+        val neste = leverte.mapValues { (tp, meldinger) ->
+            nesteOffsets[tp] ?: OffsetAndMetadata(meldinger.last().offset() + 1)
+        }
         neste.forEach { (tp, offset) -> super.seek(tp, offset.offset()) }
         return ConsumerRecords(leverte, neste)
     }
