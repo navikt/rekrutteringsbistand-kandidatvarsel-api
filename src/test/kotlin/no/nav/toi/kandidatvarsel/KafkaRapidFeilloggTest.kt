@@ -6,7 +6,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.util.ContextInitializer
 import ch.qos.logback.core.ConsoleAppender
 import ch.qos.logback.core.read.ListAppender
-import ch.qos.logback.core.spi.AppenderAttachable
 import ch.qos.logback.core.spi.FilterReply
 import com.github.navikt.tbd_libs.kafka.Config
 import com.github.navikt.tbd_libs.kafka.ConsumerProducerFactory
@@ -101,7 +100,7 @@ class KafkaRapidFeilloggTest {
             context.getLogger(kafkaRapidLogger)
                 .error("failed to produce message index=0 of 1, key=$nøkkel: {}", feil.message, feil)
 
-            val (teamLogs, åpenLogg) = appender.list.partition { it.erTeamLogs() }
+            val [teamLogs, åpenLogg] = appender.list.partition { it.erTeamLogs() }
             assertThat(teamLogs).singleElement().satisfies({
                 assertThat(it.formattedMessage).startsWith("failed to produce message index=0 of 1, key=").contains("HEMMELIG")
                 if ("{}" !in nøkkel) assertThat(it.formattedMessage).endsWith(": null")
@@ -127,12 +126,8 @@ class KafkaRapidFeilloggTest {
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> {
-        val otel = context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana-OTEL")
-            as AppenderAttachable<ILoggingEvent>
-        return otel.getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
-    }
+    private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> =
+        context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
 
     private fun medProdLogback(block: (LoggerContext, List<ILoggingEvent>) -> Unit) {
         val context = LoggerFactory.getILoggerFactory() as LoggerContext

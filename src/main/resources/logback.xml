@@ -38,23 +38,15 @@
                 </filter>
             </appender>
 
+            <root level="INFO">
+                <appender-ref ref="loggIJsonFormatTilKibana"/>
+                <appender-ref ref="team-logs"/>
+            </root>
         </then>
+        <else>
+            <root level="INFO">
+                <appender-ref ref="loggIJsonFormatTilKibana"/>
+            </root>
+        </else>
     </if>
-
-    <appender name="loggIJsonFormatTilKibana-OTEL" class="io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender">
-        <appender-ref ref="loggIJsonFormatTilKibana" />
-    </appender>
-
-    <appender name="team-logs-OTEL" class="io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender">
-        <appender-ref ref="team-logs" />
-    </appender>
-
-    <logger name="team-logs-logger" level="INFO" additivity="false">
-        <appender-ref ref="team-logs-OTEL" />
-    </logger>
-
-    <root level="INFO">
-        <appender-ref ref="loggIJsonFormatTilKibana-OTEL"/>
-        <appender-ref ref="team-logs-OTEL" />
-    </root>
 </configuration>

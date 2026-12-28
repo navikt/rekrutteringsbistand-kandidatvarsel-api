@@ -8,10 +8,12 @@ import ch.qos.logback.classic.spi.LoggingEvent
 import ch.qos.logback.classic.util.LogbackMDCAdapter
 import ch.qos.logback.core.ConsoleAppender
 import ch.qos.logback.core.UnsynchronizedAppenderBase
-import ch.qos.logback.core.spi.AppenderAttachable
+import ch.qos.logback.core.filter.Filter
+import ch.qos.logback.core.read.ListAppender
 import ch.qos.logback.core.spi.FilterReply
 import ch.qos.logback.core.status.Status
 import com.fasterxml.jackson.databind.ObjectMapper
+import net.logstash.logback.appender.LogstashTcpSocketAppender
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
@@ -21,7 +23,7 @@ import java.io.File
 /**
  * Laster prod-oppsettet i src/main/resources/logback.xml. Testene bruker ellers
  * src/test/resources/logback.xml, så uten denne testen oppdages ikke brudd i
- * logback, logstash-logback-encoder, audit-log eller OpenTelemetry-appenderen.
+ * logback, logstash-logback-encoder eller audit-log.
  */
 class LogbackKonfigurasjonTest {
 
@@ -57,22 +59,15 @@ class LogbackKonfigurasjonTest {
             // syslog4j (brukt av audit-log) har overlastede settere. Ufarlig, og kommer i alle apper med audit-log.
             .filterNot { it.startsWith("Class 'org.productivity.java.syslog4j") && it.contains("multiple setters") }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> {
-        val otel = context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana-OTEL")
-            as AppenderAttachable<ILoggingEvent>
-        return otel.getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
-    }
+    private fun konsollAppender(context: LoggerContext): ConsoleAppender<ILoggingEvent> =
+        context.getLogger(ROOT_LOGGER_NAME).getAppender("loggIJsonFormatTilKibana") as ConsoleAppender<ILoggingEvent>
 
     @Test
     fun `prod-oppsett lastes utenfor Nais uten team-logs og audit-logg`() {
         medKonfig(emptyMap()) { context ->
-            // team-logs finnes bare i Nais, så referansen fra team-logs-OTEL gir en forventet advarsel
-            assertThat(advarslerOgFeil(context)).containsExactly(
-                "Appender named [team-logs] could not be found. Skipping attachment to " +
-                    "io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender[team-logs-OTEL]."
-            )
+            assertThat(advarslerOgFeil(context)).isEmpty()
             assertThat(konsollAppender(context).isStarted).isTrue
+            assertThat(context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs")).isNull()
             assertThat(context.exists("AuditLogger")).isNull()
         }
     }
@@ -85,9 +80,9 @@ class LogbackKonfigurasjonTest {
             assertThat(advarslerOgFeil(context).filterNot { it.contains("team-logs.nais-system") }).isEmpty()
 
             val root = context.getLogger(ROOT_LOGGER_NAME)
-            val teamLogsOtel = root.getAppender("team-logs-OTEL") as AppenderAttachable<*>
-            assertThat(teamLogsOtel.getAppender("team-logs")).isNotNull
-            assertThat(teamLogsOtel.getAppender("team-logs").isStarted).isTrue
+            val teamLogs = root.getAppender("team-logs")
+            assertThat(teamLogs).isNotNull
+            assertThat(teamLogs.isStarted).isTrue
 
             val auditLogger = context.exists("AuditLogger")
             assertThat(auditLogger).isNotNull
@@ -100,8 +95,7 @@ class LogbackKonfigurasjonTest {
     fun `i Nais går TEAM_LOGS-hendelser bare til team-logs og andre hendelser bare til konsoll`() {
         medKonfig(naisEgenskaper) { context ->
             val konsoll = konsollAppender(context)
-            val teamLogs = (context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs-OTEL") as AppenderAttachable<ILoggingEvent>)
-                .getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+            val teamLogs = context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
             val logger = context.getLogger("no.nav.toi.test")
             val medMarkør = LoggingEvent(logger.javaClass.name, logger, Level.ERROR, "hemmelig", null, null)
                 .apply { addMarker(MarkerFactory.getMarker("TEAM_LOGS")) }
@@ -111,6 +105,73 @@ class LogbackKonfigurasjonTest {
             assertThat(teamLogs.getFilterChainDecision(medMarkør)).isEqualTo(FilterReply.ACCEPT)
             assertThat(konsoll.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.ACCEPT)
             assertThat(teamLogs.getFilterChainDecision(utenMarkør)).isEqualTo(FilterReply.DENY)
+        }
+    }
+
+    @Test
+    fun `logger ruter hendelser til riktig appender uten lekkasje til konsoll`() {
+        medKonfig(naisEgenskaper) { context ->
+            val konsoll = konsollAppender(context)
+            val teamLogs = context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs") as UnsynchronizedAppenderBase<ILoggingEvent>
+            val konsollHendelser = mutableListOf<String>()
+            val teamHendelser = mutableListOf<String>()
+            fun fang(filtre: List<Filter<ILoggingEvent>>, hendelser: MutableList<String>) = object : Filter<ILoggingEvent>() {
+                override fun decide(event: ILoggingEvent): FilterReply {
+                    val svar = filtre.asSequence().map { it.decide(event) }.firstOrNull { it != FilterReply.NEUTRAL }
+                    if (svar != FilterReply.DENY) hendelser.add(event.formattedMessage)
+                    return FilterReply.DENY
+                }
+            }
+            val konsollFiltre = konsoll.copyOfAttachedFiltersList
+            val teamFiltre = teamLogs.copyOfAttachedFiltersList
+            konsoll.clearAllFilters()
+            teamLogs.clearAllFilters()
+            konsoll.addFilter(fang(konsollFiltre, konsollHendelser))
+            teamLogs.addFilter(fang(teamFiltre, teamHendelser))
+
+            val auditLogger = context.getLogger("AuditLogger")
+            auditLogger.detachAndStopAllAppenders()
+            val audit = ListAppender<ILoggingEvent>().apply { this.context = context; start() }
+            auditLogger.addAppender(audit)
+
+            val logger = context.getLogger("no.nav.toi.test")
+            logger.info("åpen testmelding")
+            logger.info(MarkerFactory.getMarker("TEAM_LOGS"), "privat testmelding")
+            listOf("team-logs-logger", "team-logs-logger.underkategori").forEach { navn ->
+                val tidligereLogger = context.getLogger(navn)
+                tidligereLogger.info("umerket testmelding fra $navn")
+                tidligereLogger.info(MarkerFactory.getMarker("TEAM_LOGS"), "merket testmelding fra $navn")
+            }
+            auditLogger.info("audit testmelding")
+
+            assertThat(konsollHendelser).containsExactly(
+                "åpen testmelding",
+                "umerket testmelding fra team-logs-logger",
+                "umerket testmelding fra team-logs-logger.underkategori",
+            )
+            assertThat(teamHendelser).containsExactly(
+                "privat testmelding",
+                "merket testmelding fra team-logs-logger",
+                "merket testmelding fra team-logs-logger.underkategori",
+            )
+            assertThat(audit.list.map { it.formattedMessage }).containsExactly("audit testmelding")
+        }
+    }
+
+    @Test
+    fun `konsoll og team-logs tar med sporingsfelter fra MDC`() {
+        medKonfig(naisEgenskaper) { context ->
+            val logger = context.getLogger("no.nav.toi.test")
+            val event = LoggingEvent(logger.javaClass.name, logger, Level.INFO, "sporingsmelding", null, null)
+            event.mdcPropertyMap = mapOf("trace_id" to "syntetisk-trace", "span_id" to "syntetisk-span", "trace_flags" to "01")
+
+            val teamLogs = context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs") as LogstashTcpSocketAppender
+            listOf(konsollAppender(context).encoder, teamLogs.encoder).forEach { encoder ->
+                val json = ObjectMapper().readTree(encoder.encode(event))
+                assertThat(json["trace_id"].asText()).isEqualTo("syntetisk-trace")
+                assertThat(json["span_id"].asText()).isEqualTo("syntetisk-span")
+                assertThat(json["trace_flags"].asText()).isEqualTo("01")
+            }
         }
     }
 
