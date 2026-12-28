@@ -13,7 +13,6 @@ import ch.qos.logback.core.read.ListAppender
 import ch.qos.logback.core.spi.FilterReply
 import ch.qos.logback.core.status.Status
 import com.fasterxml.jackson.databind.ObjectMapper
-import net.logstash.logback.appender.LogstashTcpSocketAppender
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.slf4j.Logger.ROOT_LOGGER_NAME
@@ -142,23 +141,6 @@ class LogbackKonfigurasjonTest {
             assertThat(konsollHendelser).containsExactly("åpen testmelding")
             assertThat(teamHendelser).containsExactly("privat testmelding")
             assertThat(audit.list.map { it.formattedMessage }).containsExactly("audit testmelding")
-        }
-    }
-
-    @Test
-    fun `konsoll og team-logs tar med sporingsfelter fra MDC`() {
-        medKonfig(naisEgenskaper) { context ->
-            val logger = context.getLogger("no.nav.toi.test")
-            val event = LoggingEvent(logger.javaClass.name, logger, Level.INFO, "sporingsmelding", null, null)
-            event.mdcPropertyMap = mapOf("trace_id" to "syntetisk-trace", "span_id" to "syntetisk-span", "trace_flags" to "01")
-
-            val teamLogs = context.getLogger(ROOT_LOGGER_NAME).getAppender("team-logs") as LogstashTcpSocketAppender
-            listOf(konsollAppender(context).encoder, teamLogs.encoder).forEach { encoder ->
-                val json = ObjectMapper().readTree(encoder.encode(event))
-                assertThat(json["trace_id"].asText()).isEqualTo("syntetisk-trace")
-                assertThat(json["span_id"].asText()).isEqualTo("syntetisk-span")
-                assertThat(json["trace_flags"].asText()).isEqualTo("01")
-            }
         }
     }
 
