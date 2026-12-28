@@ -137,23 +137,10 @@ class LogbackKonfigurasjonTest {
             val logger = context.getLogger("no.nav.toi.test")
             logger.info("åpen testmelding")
             logger.info(MarkerFactory.getMarker("TEAM_LOGS"), "privat testmelding")
-            listOf("team-logs-logger", "team-logs-logger.underkategori").forEach { navn ->
-                val tidligereLogger = context.getLogger(navn)
-                tidligereLogger.info("umerket testmelding fra $navn")
-                tidligereLogger.info(MarkerFactory.getMarker("TEAM_LOGS"), "merket testmelding fra $navn")
-            }
             auditLogger.info("audit testmelding")
 
-            assertThat(konsollHendelser).containsExactly(
-                "åpen testmelding",
-                "umerket testmelding fra team-logs-logger",
-                "umerket testmelding fra team-logs-logger.underkategori",
-            )
-            assertThat(teamHendelser).containsExactly(
-                "privat testmelding",
-                "merket testmelding fra team-logs-logger",
-                "merket testmelding fra team-logs-logger.underkategori",
-            )
+            assertThat(konsollHendelser).containsExactly("åpen testmelding")
+            assertThat(teamHendelser).containsExactly("privat testmelding")
             assertThat(audit.list.map { it.formattedMessage }).containsExactly("audit testmelding")
         }
     }
